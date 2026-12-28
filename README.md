@@ -10,9 +10,10 @@ The supervisor, sidecar, CLI, Git integration, task-tracker fixture, and desktop
 
 Verification completed with:
 
-- 40 Rust tests, 17 Python sidecar tests, and 10 frontend tests
+- 44 Rust tests, 18 Python sidecar tests, and 10 frontend tests
 - Real Agents SDK sessions against deterministic loopback Ollama and llama.cpp-compatible servers
 - Real Tauri desktop swarms through both local providers using bash-form coordinator output normalized to direct commands, write-only session tokens, honest vault-failure behavior, and credential-free saved specs
+- Invalid `uuidgen` coordinator responses repaired through real debug and installed-release desktop sessions with both local providers, plus CLI repair and run-persistence checks
 - Frontend typechecking, production builds, and zero npm audit vulnerabilities
 - Rendered desktop checks of Highland Light/Dark, Tokyo Night, Catppuccin Latte/Mocha, and the settings dialog
 - Real desktop launches through the cached launcher and staged installed release reaching the compose screen in about 1.3 and 1.1 seconds respectively in the verification sandbox
@@ -94,11 +95,13 @@ Highland Light and Highland Dark use the original Highland cattle artwork and wa
 
 Each agent runs in its own Python process and communicates with Rust over stdio JSONL. These are independent supervised Agent sessions, not native parent-child Studio subagents. This distinction permits permanent cancellation of one worker without cancelling the rest of the swarm.
 
-Rust validates plan ownership and commands, creates worktrees, persists events, routes board mentions, integrates branches, and runs deterministic verification. Agents never push commits or open pull requests.
+Rust validates plan ownership and commands, creates worktrees, persists events, routes board mentions, integrates branches, and runs deterministic verification. Agents never push commits or open pull requests. Desktop and CLI coordination share the same implementation and save accepted plans to the run.
+
+The coordinator receives the exact command allowlist: Cargo `test`, `check`, `clippy`, `fmt`, and `build`; exact `cargo --version` and `cargo metadata --no-deps --format-version 1` queries; and read-only Git `status`, `diff`, `log`, and `show`. Other programs, including `uuidgen`, are intentionally rejected. An invalid coordinator response is returned to the same session for correction, with at most three attempts total; persistent failures are reported and the coordinator is closed.
 
 Board mentions reach active workers immediately. Idle workers receive a persistent transcript mention without being reactivated, which prevents acknowledgement loops; direct user messages can still wake them.
 
-File tools enforce resolved-path containment, write ownership, sensitive-file denial, and size limits. Commands execute directly without a shell and must match an allowlisted prefix. Simple `bash -c` and `bash -lc` plan entries are parsed and normalized to direct commands; shell chaining, redirection, substitution, and non-allowlisted inner programs are rejected. Subprocess environments omit API credentials unless the selected provider requires them. Allowlisted build and test commands still execute project code on the host, so use Cattle Swarm only with repositories you trust.
+File tools enforce resolved-path containment, write ownership, sensitive-file denial, and size limits. Commands execute directly without a shell and must match an allowlisted prefix. Simple `bash -c` and `bash -lc` plan entries are parsed and normalized to direct commands; shell chaining, redirection, substitution, and non-allowlisted inner programs are rejected. Cargo config/runner options, absolute or parent paths, and file-output options are rejected in both agent and deterministic verification execution. Subprocess environments omit API credentials unless the selected provider requires them. Allowlisted build and test commands still execute project code on the host, so use Cattle Swarm only with repositories you trust.
 
 ## Requirements
 

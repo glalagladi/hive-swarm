@@ -3,6 +3,9 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use hive_core::git::verify_commands;
+use hive_core::operations::{
+    CoordinateOptions, coordinate as coordinate_run, latest_state, state_output,
+};
 use hive_core::plan::{normalize_plan, validate_spec};
 use hive_core::{
     AgentRole, AgentSpec, ApprovalMode, CommandSpec, HiveError, Plan, Provider, Result, Run,
@@ -174,52 +177,19 @@ async fn run() -> Result<()> {
 
 async fn coordinate(context: &Context, task: &str, timeout: Duration) -> Result<Plan> {
     let run = context.storage.create_run(task, &context.repo, None)?;
-    let spec = AgentSpec {
-        run_id: run.id,
-        name: "coordinator".into(),
-        role: AgentRole::Coordinator,
-        model: context.model.clone(),
-        provider: Provider::Mistral,
-        base_url: None,
-        instructions: "You are the Cattle Swarm coordinator. Inspect the repository and return only a structured plan. Divide work into at most eight named workers with disjoint relative ownership paths. Every worker needs a focused objective, measurable done criteria, and only the allowlisted commands it needs. Use direct program and args objects, never bash, sh, or shell command strings. Use lowercase names with hyphens. Never assign .git, .hive, absolute paths, or parent paths. Include at least one deterministic verification command. Prefer independent crates, packages, or files. Do not edit files.".into(),
-        initial_prompt: format!(
-            "Repository task:\n{}\n\nInspect SPEC.md, Cargo.toml files, and source tests when present. Assign independent workers and package-scoped Cargo test commands where possible. The final verification must run cargo test --workspace for Rust fixtures.",
-            task
-        ),
-        workspace: context.repo.clone(),
-        ownership: vec![],
-        allowed_commands: vec![],
-        approval_mode: ApprovalMode::Auto,
-        read_only: true,
-        database_path: context.database.clone(),
-        max_command_seconds: 120,
-        branch: None,
-    };
-    validate_spec(&spec)?;
-    let worker = context.supervisor.spawn_agent(spec).await?;
-    let result = async {
-        let finished = context
-            .supervisor
-            .wait_for_terminal(worker.id, timeout)
-            .await?;
-        if finished.status != WorkerStatus::Idle {
-            return Err(HiveError::Sidecar(format!(
-                "coordinator ended with status {:?}",
-                finished.status
-            )));
-        }
-        let state = latest_state(&context.storage, worker.id)?;
-        let output = state_output(&state)?;
-        let plan: Plan = serde_json::from_value(output)?;
-        let plan = normalize_plan(&plan)?;
-        context.storage.update_run_status(run.id, "planned")?;
-        Ok(plan)
-    }
-    .await;
-    let close_result = context.supervisor.close(worker.id).await;
-    let plan = result?;
-    close_result?;
-    Ok(plan)
+    coordinate_run(
+        &context.supervisor,
+        &context.storage,
+        &run,
+        CoordinateOptions {
+            database: context.database.clone(),
+            model: context.model.clone(),
+            task: task.into(),
+            timeout,
+            close_after: true,
+        },
+    )
+    .await
 }
 
 async fn smoke(context: &Context, plan: &Plan, timeout: Duration) -> Result<Value> {
@@ -443,34 +413,6 @@ async fn wait_for_sessions(
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-}
-
-fn latest_state(storage: &Storage, worker_id: Uuid) -> Result<Value> {
-    let events = storage.list_events(worker_id, 200)?;
-    for event in events.iter().rev() {
-        if event.kind == "turn_finished"
-            && event.payload.get("outcome").and_then(Value::as_str) == Some("Completed")
-        {
-            return event
-                .payload
-                .get("state")
-                .cloned()
-                .ok_or_else(|| HiveError::Sidecar("turn finished without state".into()));
-        }
-    }
-    Err(HiveError::Sidecar("no completed turn found".into()))
-}
-
-fn state_output(state: &Value) -> Result<Value> {
-    if let Some(output) = state.get("output").filter(|value| !value.is_null()) {
-        return Ok(output.clone());
-    }
-    if let Some(text) = state.get("text").and_then(Value::as_str) {
-        return Ok(serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.into())));
-    }
-    Err(HiveError::Sidecar(
-        "completed turn has no structured output".into(),
-    ))
 }
 
 fn read_plan(path: &Path) -> Result<Plan> {

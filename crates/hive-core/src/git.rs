@@ -7,7 +7,7 @@ use tokio::process::Command;
 
 use crate::error::{HiveError, Result};
 use crate::model::{CommandSpec, VerificationResult};
-use crate::plan::normalize_relative;
+use crate::plan::{normalize_relative, validate_command};
 
 #[derive(Debug, Clone)]
 pub struct WorkerChanges {
@@ -184,6 +184,7 @@ pub async fn verify_commands(
 ) -> Result<Vec<VerificationResult>> {
     let mut results = Vec::with_capacity(commands.len());
     for command in commands {
+        validate_command(command)?;
         let started = Instant::now();
         let mut args: Vec<OsString> = command.args.iter().map(OsString::from).collect();
         let result = run_process(OsStr::new(&command.program), &mut args, workspace, timeout).await;
@@ -447,6 +448,24 @@ mod tests {
         let status = String::from_utf8_lossy(&status.stdout);
         assert!(!status.contains("src/lib.rs"));
         assert!(status.contains("target/artifact"));
+    }
+
+    #[tokio::test]
+    async fn verification_rejects_unsafe_arguments() {
+        let (_temp, repo) = repository();
+        let output = repo.parent().unwrap().join("outside");
+        let result = verify_commands(
+            &repo,
+            &[CommandSpec::new(
+                "git",
+                vec!["diff".into(), format!("--output={}", output.display())],
+            )],
+            Duration::from_secs(10),
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(!output.exists());
     }
 
     #[tokio::test]

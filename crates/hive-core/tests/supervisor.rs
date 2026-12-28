@@ -276,3 +276,81 @@ async fn forwards_approval_answers() {
     fixture.wait_for_event(worker.id, "answered").await;
     fixture.supervisor.close(worker.id).await.unwrap();
 }
+
+#[tokio::test]
+async fn coordinator_repairs_rejected_plans_and_saves_the_result() {
+    let fixture = Fixture::new();
+    let plan = hive_core::operations::coordinate(
+        &fixture.supervisor,
+        &fixture.storage,
+        &fixture.run,
+        hive_core::operations::CoordinateOptions {
+            database: fixture.database.clone(),
+            model: "fake-model".into(),
+            task: "needs-repair".into(),
+            timeout: Duration::from_secs(5),
+            close_after: true,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(plan.task, "repaired task");
+    assert_eq!(plan.workers.len(), 1);
+    let run = fixture.storage.get_run(fixture.run.id).unwrap();
+    assert_eq!(run.status, "planned");
+    assert!(run.plan_json.unwrap().contains("repaired task"));
+    let workers = fixture.storage.list_workers(fixture.run.id).unwrap();
+    assert_eq!(workers[0].status, WorkerStatus::Closed);
+    let spec: AgentSpec = serde_json::from_str(&workers[0].spec_json).unwrap();
+    assert!(spec.instructions.contains("including uuidgen"));
+    assert!(
+        spec.instructions
+            .contains("cargo metadata --no-deps --format-version 1")
+    );
+    let events = fixture.storage.list_events(workers[0].id, 100).unwrap();
+    let rejections: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "plan_rejected")
+        .collect();
+    assert_eq!(rejections.len(), 1);
+    assert!(
+        rejections[0]
+            .payload
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap()
+            .contains("uuidgen")
+    );
+}
+
+#[tokio::test]
+async fn coordinator_retries_are_bounded_and_close_the_worker() {
+    let fixture = Fixture::new();
+    let error = hive_core::operations::coordinate(
+        &fixture.supervisor,
+        &fixture.storage,
+        &fixture.run,
+        hive_core::operations::CoordinateOptions {
+            database: fixture.database.clone(),
+            model: "fake-model".into(),
+            task: "always-invalid".into(),
+            timeout: Duration::from_secs(5),
+            close_after: true,
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert!(error.to_string().contains("uuidgen"));
+    let workers = fixture.storage.list_workers(fixture.run.id).unwrap();
+    assert_eq!(workers[0].status, WorkerStatus::Closed);
+    let events = fixture.storage.list_events(workers[0].id, 100).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == "plan_rejected")
+            .count(),
+        3
+    );
+}

@@ -23,6 +23,7 @@ UNSAFE_ARGUMENTS = {
     "--target-dir",
     "-C",
     "--directory",
+    "--output",
 }
 
 
@@ -205,7 +206,11 @@ def _validate_command(context: WorkerContext, program: str, args: list[str]) -> 
     if not allowed:
         raise agents.ToolError("Command is not allowlisted for this worker")
     for arg in args:
-        if "\0" in arg or arg in UNSAFE_ARGUMENTS or arg.startswith("--config="):
+        if (
+            "\0" in arg
+            or arg in UNSAFE_ARGUMENTS
+            or arg.startswith(("--config=", "--output="))
+        ):
             raise agents.ToolError("Command argument is not allowed")
         if ".." in Path(arg).parts or Path(arg).is_absolute():
             raise agents.ToolError("Command paths must stay relative to the workspace")

@@ -10,10 +10,10 @@ use uuid::Uuid;
 use crate::error::{HiveError, Result};
 use crate::git::verify_commands;
 use crate::model::{
-    AgentRole, AgentSpec, ApprovalMode, BoardPost, CommandSpec, Plan, Provider, Run,
+    AgentRole, AgentSpec, ApprovalMode, BoardPost, CommandSpec, EventRecord, Plan, Provider, Run,
     VerificationRecord, Worker, WorkerStatus,
 };
-use crate::plan::{normalize_plan, validate_spec};
+use crate::plan::{COMMAND_ALLOWLIST, normalize_plan, validate_spec};
 use crate::storage::Storage;
 use crate::supervisor::Supervisor;
 
@@ -57,6 +57,8 @@ pub struct CoordinateOptions {
     pub close_after: bool,
 }
 
+const MAX_PLAN_ATTEMPTS: usize = 3;
+
 pub async fn coordinate(
     supervisor: &Supervisor,
     storage: &Storage,
@@ -70,7 +72,9 @@ pub async fn coordinate(
         model: options.model.clone(),
         provider: Provider::Mistral,
         base_url: None,
-        instructions: "You are the Cattle Swarm coordinator. Inspect the repository and return only a structured plan. Divide work into at most eight named workers with disjoint relative ownership paths. Every worker needs a focused objective, measurable done criteria, and only the allowlisted commands it needs. Use direct program and args objects, never bash, sh, or shell command strings. Use lowercase names with hyphens. Never assign .git, .hive, absolute paths, or parent paths. Include at least one deterministic verification command. Prefer independent crates, packages, or files. Do not edit files. After the plan is accepted, use the shared board to coordinate mentions and report evidence.".into(),
+        instructions: format!(
+            "You are the Cattle Swarm coordinator. Inspect the repository and return only a structured plan. Divide work into at most eight named workers with disjoint relative ownership paths. Every worker needs a focused objective, measurable done criteria, and only the allowlisted commands it needs. {COMMAND_ALLOWLIST} Use lowercase names with hyphens. Never assign .git, .hive, absolute paths, or parent paths. Include at least one deterministic verification command. Prefer independent crates, packages, or files. Do not edit files. After the plan is accepted, use the shared board to coordinate mentions and report evidence."
+        ),
         initial_prompt: format!(
             "Repository task:\n{}\n\nInspect SPEC.md, Cargo.toml files, and source tests when present. Assign independent workers and package-scoped Cargo test commands where possible. The final verification must run cargo test --workspace for Rust fixtures.",
             options.task
@@ -87,22 +91,39 @@ pub async fn coordinate(
     validate_spec(&spec)?;
     let worker = supervisor.spawn_agent(spec).await?;
     let result: Result<Plan> = async {
-        let finished = supervisor
-            .wait_for_terminal(worker.id, options.timeout)
-            .await?;
-        if finished.status != WorkerStatus::Idle {
-            return Err(HiveError::Sidecar(format!(
-                "coordinator ended with status {:?}",
-                finished.status
-            )));
+        let deadline = tokio::time::Instant::now() + options.timeout;
+        let mut after_event_id = 0;
+        for attempt in 1..=MAX_PLAN_ATTEMPTS {
+            let event = wait_for_turn(storage, worker.id, after_event_id, deadline).await?;
+            after_event_id = event.id;
+            let state = completed_turn_state(&event)?;
+            let parsed = state_output(&state)
+                .and_then(|output| serde_json::from_value(output).map_err(HiveError::from))
+                .and_then(|plan: Plan| normalize_plan(&plan));
+            match parsed {
+                Ok(plan) => {
+                    storage.set_run_plan(run.id, &plan)?;
+                    storage.update_run_status(run.id, "planned")?;
+                    return Ok(plan);
+                }
+                Err(error) => {
+                    storage.record_event(
+                        run.id,
+                        worker.id,
+                        "plan_rejected",
+                        json!({"attempt": attempt, "error": error.to_string()}),
+                    )?;
+                    if attempt == MAX_PLAN_ATTEMPTS {
+                        return Err(error);
+                    }
+                    let feedback = format!(
+                        "The coordinator response was rejected: {error}\nReturn only a complete corrected structured plan. {COMMAND_ALLOWLIST}"
+                    );
+                    supervisor.message(worker.id, &feedback).await?;
+                }
+            }
         }
-        let state = latest_state(storage, worker.id)?;
-        let output = state_output(&state)?;
-        let plan: Plan = serde_json::from_value(output)?;
-        let plan = normalize_plan(&plan)?;
-        storage.set_run_plan(run.id, &plan)?;
-        storage.update_run_status(run.id, "planned")?;
-        Ok(plan)
+        unreachable!()
     }
     .await;
     if options.close_after || result.is_err() {
@@ -245,6 +266,53 @@ pub async fn diff_review(storage: &Storage, run_id: Uuid) -> Result<DiffReview> 
         diff: truncate(&diff, 500_000),
         status,
     })
+}
+
+async fn wait_for_turn(
+    storage: &Storage,
+    worker_id: Uuid,
+    after_event_id: i64,
+    deadline: tokio::time::Instant,
+) -> Result<EventRecord> {
+    loop {
+        let events = storage.list_events(worker_id, 200)?;
+        if let Some(event) = events
+            .iter()
+            .rev()
+            .find(|event| event.id > after_event_id && event.kind == "turn_finished")
+        {
+            return Ok(event.clone());
+        }
+        let worker = storage.get_worker(worker_id)?;
+        if matches!(worker.status, WorkerStatus::Failed | WorkerStatus::Closed) {
+            return Err(HiveError::Sidecar(format!(
+                "coordinator ended with status {:?}",
+                worker.status
+            )));
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(HiveError::WaitTimeout(worker.name));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn completed_turn_state(event: &EventRecord) -> Result<Value> {
+    let outcome = event
+        .payload
+        .get("outcome")
+        .and_then(Value::as_str)
+        .unwrap_or("Unknown");
+    if outcome != "Completed" {
+        return Err(HiveError::Sidecar(format!(
+            "coordinator ended with outcome {outcome}"
+        )));
+    }
+    event
+        .payload
+        .get("state")
+        .cloned()
+        .ok_or_else(|| HiveError::Sidecar("turn finished without state".into()))
 }
 
 pub fn latest_state(storage: &Storage, worker_id: Uuid) -> Result<Value> {
