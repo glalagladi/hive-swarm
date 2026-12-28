@@ -33,12 +33,13 @@
   --code-text: #f5f2e9;
   --comb-selected: #fff7e0;
   --mascot-ground: #d8d1c4;
-  --mascot-fur: #9b6a45;
-  --mascot-fur-dark: #67462f;
-  --mascot-fur-light: #bd8b5f;
-  --mascot-fringe: #80543a;
+  --mascot-fur: #9a5f3c;
+  --mascot-fur-dark: #64402c;
+  --mascot-fur-light: #c18a5a;
+  --mascot-fringe: #74472f;
   --mascot-outline: #49362a;
   --mascot-horn: #e8dcc4;
+  --mascot-horn-shade: #c7b693;
   --mascot-muzzle: #d9b98c;
   --mascot-nose: #5b4638;
   --mascot-hoof: #342d28;
@@ -109,10 +110,10 @@
   --code-text: #c0caf5;
   --comb-selected: #2f3b59;
   --mascot-ground: #545c7e;
-  --mascot-fur: #b58a5a;
-  --mascot-fur-dark: #76553d;
+  --mascot-fur: #a86f47;
+  --mascot-fur-dark: #6f4933;
   --mascot-fur-light: #d0a56d;
-  --mascot-fringe: #8f6848;
+  --mascot-fringe: #795039;
   --mascot-outline: #292233;
 }
 

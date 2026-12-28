@@ -179,7 +179,7 @@ export function SettingsPanel({
                 </label>
                 <p className="field-help">
                   {sessionOnly
-                    ? "Keep the token in memory until Hive Swarm closes"
+                    ? "Keep the token in memory until Cattle Swarm closes"
                     : initial.vault_available
                       ? "Save in the operating system credential vault"
                       : "The OS credential vault is unavailable; choose session only"}

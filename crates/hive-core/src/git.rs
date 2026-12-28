@@ -117,7 +117,7 @@ pub async fn commit_worker(changes: &WorkerChanges) -> Result<bool> {
         .arg("-C")
         .arg(&changes.workspace)
         .arg("-c")
-        .arg("user.name=Hive Swarm")
+        .arg("user.name=Cattle Swarm")
         .arg("-c")
         .arg("user.email=hive@localhost")
         .arg("commit")

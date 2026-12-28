@@ -356,7 +356,7 @@ export default function App() {
         approval.turn_id,
         approval.id,
         allow,
-        allow ? undefined : "Denied in Hive Swarm",
+        allow ? undefined : "Denied in Cattle Swarm",
       );
       await refreshEvents(selectedWorker.id);
       await refreshDetail(activeRunId);
@@ -406,7 +406,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">
           <HighlandMark />
-          <span>Hive Swarm</span>
+          <span>Cattle Swarm</span>
         </div>
         <div className="sidebar-actions">
           <button className="button new-task" type="button" onClick={resetComposer}>

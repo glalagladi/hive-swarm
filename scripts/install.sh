@@ -50,18 +50,20 @@ if [[ -n "${IN_NIX_SHELL:-}" || -n "${NIX_SHELL:-}" || "${HIVE_NIX:-0}" == "1" ]
     launcher="$install_root/bin/hive-swarm-nix"
 fi
 
-link="$bin_dir/hive-swarm"
-if [[ -e "$link" || -L "$link" ]]; then
-    current=$(readlink "$link" 2>/dev/null || true)
-    if [[ "$current" != "$launcher" ]]; then
-        printf 'Refusing to replace existing command: %s\n' "$link" >&2
-        exit 1
+for link in "$bin_dir/cattle-swarm" "$bin_dir/hive-swarm"; do
+    if [[ -e "$link" || -L "$link" ]]; then
+        current=$(readlink "$link" 2>/dev/null || true)
+        if [[ "$current" != "$launcher" ]]; then
+            printf 'Refusing to replace existing command: %s\n' "$link" >&2
+            exit 1
+        fi
     fi
-fi
-ln -sfn "$launcher" "$link"
+    ln -sfn "$launcher" "$link"
+done
 
-printf 'Installed Hive Swarm to %s\n' "$install_root"
-printf 'Run: %s\n' "$link"
+printf 'Installed Cattle Swarm to %s\n' "$install_root"
+printf 'Run: %s\n' "$bin_dir/cattle-swarm"
+printf 'Legacy alias: %s\n' "$bin_dir/hive-swarm"
 if [[ ":$PATH:" != *":$bin_dir:"* ]]; then
     printf 'Add %s to your PATH.\n' "$bin_dir"
 fi

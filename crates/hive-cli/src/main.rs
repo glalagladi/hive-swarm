@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use hive_core::git::verify_commands;
-use hive_core::plan::{validate_plan, validate_spec};
+use hive_core::plan::{normalize_plan, validate_spec};
 use hive_core::{
     AgentRole, AgentSpec, ApprovalMode, CommandSpec, HiveError, Plan, Provider, Result, Run,
     SidecarConfig, Storage, Supervisor, VerificationRecord, WorkerStatus,
@@ -181,7 +181,7 @@ async fn coordinate(context: &Context, task: &str, timeout: Duration) -> Result<
         model: context.model.clone(),
         provider: Provider::Mistral,
         base_url: None,
-        instructions: "You are the Hive Swarm coordinator. Inspect the repository and return only a structured plan. Divide work into at most eight named workers with disjoint relative ownership paths. Every worker needs a focused objective, measurable done criteria, and only the allowlisted commands it needs. Use lowercase names with hyphens. Never assign .git, .hive, absolute paths, or parent paths. Include at least one deterministic verification command. Prefer independent crates, packages, or files. Do not edit files.".into(),
+        instructions: "You are the Cattle Swarm coordinator. Inspect the repository and return only a structured plan. Divide work into at most eight named workers with disjoint relative ownership paths. Every worker needs a focused objective, measurable done criteria, and only the allowlisted commands it needs. Use direct program and args objects, never bash, sh, or shell command strings. Use lowercase names with hyphens. Never assign .git, .hive, absolute paths, or parent paths. Include at least one deterministic verification command. Prefer independent crates, packages, or files. Do not edit files.".into(),
         initial_prompt: format!(
             "Repository task:\n{}\n\nInspect SPEC.md, Cargo.toml files, and source tests when present. Assign independent workers and package-scoped Cargo test commands where possible. The final verification must run cargo test --workspace for Rust fixtures.",
             task
@@ -211,7 +211,7 @@ async fn coordinate(context: &Context, task: &str, timeout: Duration) -> Result<
         let state = latest_state(&context.storage, worker.id)?;
         let output = state_output(&state)?;
         let plan: Plan = serde_json::from_value(output)?;
-        validate_plan(&plan)?;
+        let plan = normalize_plan(&plan)?;
         context.storage.update_run_status(run.id, "planned")?;
         Ok(plan)
     }
@@ -223,7 +223,8 @@ async fn coordinate(context: &Context, task: &str, timeout: Duration) -> Result<
 }
 
 async fn smoke(context: &Context, plan: &Plan, timeout: Duration) -> Result<Value> {
-    validate_plan(plan)?;
+    let normalized = normalize_plan(plan)?;
+    let plan = &normalized;
     let run = context
         .storage
         .create_run(&plan.task, &context.repo, Some(plan))?;
@@ -272,7 +273,7 @@ async fn smoke_run(context: &Context, run: &Run, plan: &Plan, timeout: Duration)
         model: context.model.clone(),
         provider: Provider::Mistral,
         base_url: None,
-        instructions: "You are the independent Hive Swarm verifier. Review the integrated changes and run every allowlisted verification command. Do not edit files, weaken tests, or skip failures. Set passed to true only when direct command evidence shows every check passed and the implementation satisfies the task. Report exact failures otherwise.".into(),
+        instructions: "You are the independent Cattle Swarm verifier. Review the integrated changes and run every allowlisted verification command. Do not edit files, weaken tests, or skip failures. Set passed to true only when direct command evidence shows every check passed and the implementation satisfies the task. Report exact failures otherwise.".into(),
         initial_prompt: format!(
             "Task: {}\nReview the integrated workspace and shared board. Run these commands:\n{}\nAlso inspect git diff and git status. Return the structured verification report.",
             plan.task,
@@ -333,7 +334,7 @@ async fn verify_run(
         .plan_json
         .ok_or_else(|| HiveError::InvalidSpec("run has no plan".into()))?;
     let plan: Plan = serde_json::from_str(&plan_json)?;
-    validate_plan(&plan)?;
+    let plan = normalize_plan(&plan)?;
     let results = verify_commands(&workspace, &plan.verification_commands, timeout).await?;
     let record = context.storage.record_verification(run.id, &results)?;
     context.storage.update_run_status(
@@ -475,8 +476,7 @@ fn state_output(state: &Value) -> Result<Value> {
 fn read_plan(path: &Path) -> Result<Plan> {
     let path = absolute(path)?;
     let plan: Plan = serde_json::from_slice(&std::fs::read(path)?)?;
-    validate_plan(&plan)?;
-    Ok(plan)
+    normalize_plan(&plan)
 }
 
 fn default_sidecar_directory() -> Result<PathBuf> {
