@@ -13,7 +13,7 @@ use crate::model::{
     AgentRole, AgentSpec, ApprovalMode, BoardPost, CommandSpec, Plan, Provider, Run,
     VerificationRecord, Worker, WorkerStatus,
 };
-use crate::plan::{validate_plan, validate_spec};
+use crate::plan::{normalize_plan, validate_spec};
 use crate::storage::Storage;
 use crate::supervisor::Supervisor;
 
@@ -70,7 +70,7 @@ pub async fn coordinate(
         model: options.model.clone(),
         provider: Provider::Mistral,
         base_url: None,
-        instructions: "You are the Hive Swarm coordinator. Inspect the repository and return only a structured plan. Divide work into at most eight named workers with disjoint relative ownership paths. Every worker needs a focused objective, measurable done criteria, and only the allowlisted commands it needs. Use lowercase names with hyphens. Never assign .git, .hive, absolute paths, or parent paths. Include at least one deterministic verification command. Prefer independent crates, packages, or files. Do not edit files. After the plan is accepted, use the shared board to coordinate mentions and report evidence.".into(),
+        instructions: "You are the Cattle Swarm coordinator. Inspect the repository and return only a structured plan. Divide work into at most eight named workers with disjoint relative ownership paths. Every worker needs a focused objective, measurable done criteria, and only the allowlisted commands it needs. Use direct program and args objects, never bash, sh, or shell command strings. Use lowercase names with hyphens. Never assign .git, .hive, absolute paths, or parent paths. Include at least one deterministic verification command. Prefer independent crates, packages, or files. Do not edit files. After the plan is accepted, use the shared board to coordinate mentions and report evidence.".into(),
         initial_prompt: format!(
             "Repository task:\n{}\n\nInspect SPEC.md, Cargo.toml files, and source tests when present. Assign independent workers and package-scoped Cargo test commands where possible. The final verification must run cargo test --workspace for Rust fixtures.",
             options.task
@@ -99,7 +99,7 @@ pub async fn coordinate(
         let state = latest_state(storage, worker.id)?;
         let output = state_output(&state)?;
         let plan: Plan = serde_json::from_value(output)?;
-        validate_plan(&plan)?;
+        let plan = normalize_plan(&plan)?;
         storage.set_run_plan(run.id, &plan)?;
         storage.update_run_status(run.id, "planned")?;
         Ok(plan)
@@ -126,7 +126,7 @@ pub async fn integrate_and_verify(
         &run.plan_json
             .ok_or_else(|| HiveError::InvalidSpec("run has no approved plan".into()))?,
     )?;
-    validate_plan(&plan)?;
+    let plan = normalize_plan(&plan)?;
     let workers = wait_for_workers(storage, run_id, timeout).await?;
     let root = run_root(run_id);
     let integration = supervisor.integrate_run(run_id, &root).await?;
@@ -147,7 +147,7 @@ pub async fn integrate_and_verify(
         model: model.into(),
         provider: Provider::Mistral,
         base_url: None,
-        instructions: "You are the independent Hive Swarm verifier. Review the integrated changes and run every allowlisted verification command once. Do not edit files, weaken tests, skip failures, or run redundant commands. Finish as soon as the evidence is complete. Return only a concise structured report with a summary under 500 characters and at most 10 failures. Never include commit hashes or repeated command output. Set passed to true only when direct command evidence shows every check passed and the implementation satisfies the task. Report exact failures otherwise.".into(),
+        instructions: "You are the independent Cattle Swarm verifier. Review the integrated changes and run every allowlisted verification command once. Do not edit files, weaken tests, skip failures, or run redundant commands. Finish as soon as the evidence is complete. Return only a concise structured report with a summary under 500 characters and at most 10 failures. Never include commit hashes or repeated command output. Set passed to true only when direct command evidence shows every check passed and the implementation satisfies the task. Report exact failures otherwise.".into(),
         initial_prompt: format!(
             "Task: {}\nReview the integrated workspace, recent commits, and shared board. Run each of these commands once:\n{}\nAlso inspect git diff, git status, and git log once. Do not run additional or redundant commands. Return only the concise structured verification report.",
             plan.task,
@@ -205,7 +205,7 @@ pub async fn verify_run(
         .plan_json
         .ok_or_else(|| HiveError::InvalidSpec("run has no plan".into()))?;
     let plan: Plan = serde_json::from_str(&plan_json)?;
-    validate_plan(&plan)?;
+    let plan = normalize_plan(&plan)?;
     let results = verify_commands(&workspace, &plan.verification_commands, timeout).await?;
     let record = storage.record_verification(run.id, &results)?;
     storage.update_run_status(

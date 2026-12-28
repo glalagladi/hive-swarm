@@ -7,7 +7,7 @@ use hive_core::operations::{
     CoordinateOptions, DiffReview, RunDetail, coordinate, diff_review, integrate_and_verify,
     run_detail as load_run_detail, run_root, verify_run as verify_run_operation,
 };
-use hive_core::plan::validate_plan;
+use hive_core::plan::normalize_plan;
 use hive_core::{
     ApprovalMode, EventRecord, Plan, Provider, Run, RuntimeOptions, SidecarConfig, Storage,
     Supervisor, VerificationRecord,
@@ -96,7 +96,7 @@ pub fn run() {
             get_diff_review,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Hive Swarm");
+        .expect("error while running Cattle Swarm");
 }
 
 #[tauri::command]
@@ -197,7 +197,7 @@ async fn start_swarm(
     plan: Plan,
     approval_mode: ApprovalMode,
 ) -> Result<RunDetail, String> {
-    validate_plan(&plan).map_err(display)?;
+    let plan = normalize_plan(&plan).map_err(display)?;
     let run = state.storage.get_run(run_id).map_err(display)?;
     state.storage.set_run_plan(run_id, &plan).map_err(display)?;
     let supervisor = get_supervisor(&state, run_id)?;

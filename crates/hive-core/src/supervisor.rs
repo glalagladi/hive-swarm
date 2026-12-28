@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 use crate::error::{HiveError, Result};
 use crate::git::{WorkerChanges, create_worktree, integrate_workers};
 use crate::model::{AgentRole, AgentSpec, ApprovalMode, Plan, Provider, Run, Worker, WorkerStatus};
-use crate::plan::{validate_plan, validate_spec};
+use crate::plan::{normalize_plan, validate_spec};
 use crate::storage::Storage;
 
 #[derive(Debug, Clone)]
@@ -281,7 +281,8 @@ impl Supervisor {
         model: &str,
         approval_mode: ApprovalMode,
     ) -> Result<Vec<Worker>> {
-        validate_plan(plan)?;
+        let normalized = normalize_plan(plan)?;
+        let plan = &normalized;
         std::fs::create_dir_all(work_root)?;
         self.inner.storage.update_run_status(run.id, "running")?;
         let mut spawned = Vec::with_capacity(plan.workers.len());
@@ -308,7 +309,7 @@ impl Supervisor {
                 provider: Provider::Mistral,
                 base_url: None,
                 instructions: format!(
-                    "You are the {} worker in a Hive Swarm. Implement only the assigned objective. Keep changes inside the owned paths. Run only allowlisted commands. Report evidence, not assumptions.",
+                    "You are the {} worker in a Cattle Swarm. Implement only the assigned objective. Keep changes inside the owned paths. Run only allowlisted commands. Report evidence, not assumptions.",
                     worker.role
                 ),
                 initial_prompt,

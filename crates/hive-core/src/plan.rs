@@ -70,6 +70,48 @@ pub fn validate_plan(plan: &Plan) -> Result<()> {
     Ok(())
 }
 
+pub fn normalize_plan(plan: &Plan) -> Result<Plan> {
+    let mut normalized = plan.clone();
+    for worker in &mut normalized.workers {
+        for command in &mut worker.allowed_commands {
+            *command = normalize_command(command)?;
+        }
+    }
+    for command in &mut normalized.verification_commands {
+        *command = normalize_command(command)?;
+    }
+    validate_plan(&normalized)?;
+    Ok(normalized)
+}
+
+fn normalize_command(command: &CommandSpec) -> Result<CommandSpec> {
+    if !matches!(command.program.as_str(), "bash" | "sh") {
+        validate_command(command)?;
+        return Ok(command.clone());
+    }
+    if command.args.len() != 2 || !matches!(command.args[0].as_str(), "-c" | "-lc") {
+        return Err(HiveError::InvalidPlan(
+            "shell commands must use bash -c or bash -lc with one command string".into(),
+        ));
+    }
+    let words = shell_words::split(&command.args[1])
+        .map_err(|error| HiveError::InvalidPlan(format!("invalid shell command: {error}")))?;
+    if words
+        .iter()
+        .any(|word| word.contains([';', '&', '|', '<', '>', '`', '$']))
+    {
+        return Err(HiveError::InvalidPlan(
+            "shell chaining, redirection, and substitution are not allowed".into(),
+        ));
+    }
+    let Some((program, args)) = words.split_first() else {
+        return Err(HiveError::InvalidPlan("shell command is empty".into()));
+    };
+    let direct = CommandSpec::new(program, args.to_vec());
+    validate_command(&direct)?;
+    Ok(direct)
+}
+
 pub fn validate_spec(spec: &AgentSpec) -> Result<()> {
     validate_name(&spec.name)?;
     if spec.instructions.trim().is_empty() || spec.initial_prompt.trim().is_empty() {
@@ -309,6 +351,53 @@ mod tests {
         value.verification_commands =
             vec![CommandSpec::new("bash", vec!["-c".into(), "true".into()])];
         assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn normalizes_simple_bash_commands_to_direct_execution() {
+        let mut value = plan();
+        value.workers[0].allowed_commands = vec![CommandSpec::new(
+            "bash",
+            vec!["-lc".into(), "cargo test -p task-model".into()],
+        )];
+        value.verification_commands = vec![CommandSpec::new(
+            "bash",
+            vec!["-c".into(), "cargo test --workspace".into()],
+        )];
+
+        let normalized = normalize_plan(&value).unwrap();
+
+        assert_eq!(normalized.workers[0].allowed_commands[0].program, "cargo");
+        assert_eq!(
+            normalized.workers[0].allowed_commands[0].args,
+            ["test", "-p", "task-model"]
+        );
+        assert_eq!(normalized.verification_commands[0].program, "cargo");
+        assert_eq!(
+            normalized.verification_commands[0].args,
+            ["test", "--workspace"]
+        );
+        assert_eq!(value.verification_commands[0].program, "bash");
+    }
+
+    #[test]
+    fn rejects_shell_chaining_inside_bash_commands() {
+        let mut value = plan();
+        value.verification_commands = vec![CommandSpec::new(
+            "bash",
+            vec!["-lc".into(), "cargo test --workspace && git push".into()],
+        )];
+        assert!(normalize_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_non_allowlisted_programs_inside_bash_commands() {
+        let mut value = plan();
+        value.verification_commands = vec![CommandSpec::new(
+            "bash",
+            vec!["-c".into(), "curl https://example.com".into()],
+        )];
+        assert!(normalize_plan(&value).is_err());
     }
 
     #[test]

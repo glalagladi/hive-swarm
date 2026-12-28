@@ -50,11 +50,19 @@ def path_distance(x, y, points):
 def render(size):
     scale = size / 64
     pixels = bytearray([244, 240, 230] * size * size)
-    head = [(17, 17), (25, 13), (32, 16), (40, 13), (48, 20), (50, 32), (46, 39), (48, 48), (40, 50), (36, 58), (28, 54), (20, 58), (17, 50), (10, 47), (13, 38), (9, 31), (14, 25)]
-    outline = [(32 + (x - 32) * 1.09, 35 + (y - 35) * 1.09) for x, y in head]
-    left_horn = [(23, 18), (15, 15), (10, 10), (12, 5)]
-    right_horn = [(41, 18), (49, 11), (55, 12), (58, 16)]
-    fringe = [[(20, 18), (22, 36)], [(29, 17), (28, 39)], [(38, 17), (36, 37)], [(45, 22), (41, 38)]]
+    fringe = [(17, 20), (24, 13), (31, 18), (39, 13), (46, 21), (45, 31), (49, 38), (43, 43), (40, 51), (34, 47), (28, 54), (24, 47), (16, 49), (17, 41), (11, 36), (16, 30)]
+    left_horn = [(25, 24), (16, 24), (8, 21), (3, 15), (8, 16), (17, 17), (26, 18), (28, 27)]
+    right_horn = [(39, 19), (48, 17), (56, 16), (62, 12), (60, 20), (53, 26), (42, 29), (38, 26)]
+    left_outline = [(25, 25), (15, 25), (7, 22), (2, 14), (8, 15), (17, 16), (27, 17), (29, 28)]
+    right_outline = [(39, 18), (49, 16), (57, 15), (63, 11), (61, 21), (53, 27), (42, 30), (38, 27)]
+    left_tuft = [(14, 26), (9, 31), (14, 34), (10, 40), (16, 42), (18, 35)]
+    right_tuft = [(50, 25), (55, 31), (50, 35), (54, 41), (48, 44), (46, 35)]
+    strands = [
+        [(21, 20), (18, 29), (22, 36), (20, 44)],
+        [(29, 18), (26, 28), (30, 35), (28, 45)],
+        [(38, 19), (35, 28), (39, 35), (37, 44)],
+        [(45, 23), (43, 31), (46, 38)],
+    ]
 
     def paint(x, y, color):
         offset = (y * size + x) * 3
@@ -64,29 +72,35 @@ def render(size):
         for x in range(size):
             px = (x + 0.5) / scale
             py = (y + 0.5) / scale
-            if ellipse(px, py, 14, 28, 6, 3, 25) or ellipse(px, py, 50, 28, 6, 3, -25):
-                paint(x, y, (155, 106, 69))
-            if path_distance(px, py, left_horn) < 2.8 or path_distance(px, py, right_horn) < 2.8:
+            if ellipse(px, py, 13, 30, 7, 4, 25) or ellipse(px, py, 52, 29, 7, 4, -25):
+                paint(x, y, (154, 95, 60))
+            if inside_polygon(px, py, left_outline) or inside_polygon(px, py, right_outline):
                 paint(x, y, (73, 54, 42))
-            if path_distance(px, py, left_horn) < 2.1 or path_distance(px, py, right_horn) < 2.1:
+            if inside_polygon(px, py, left_horn) or inside_polygon(px, py, right_horn):
                 paint(x, y, (232, 220, 196))
-            if inside_polygon(px, py, outline):
+            if ellipse(px, py, 32, 35, 21, 22):
                 paint(x, y, (73, 54, 42))
-            if inside_polygon(px, py, head):
-                paint(x, y, (128, 84, 58))
-            if any(path_distance(px, py, line) < 1.1 for line in fringe):
-                paint(x, y, (189, 139, 95))
-            if ellipse(px, py, 29, 46, 15, 10):
+            if ellipse(px, py, 32, 35, 20, 21):
+                paint(x, y, (154, 95, 60))
+            if inside_polygon(px, py, left_tuft) or inside_polygon(px, py, right_tuft):
+                paint(x, y, (154, 95, 60))
+            if inside_polygon(px, py, fringe):
+                paint(x, y, (116, 71, 47))
+            if any(path_distance(px, py, line) < 0.9 for line in strands):
+                paint(x, y, (193, 138, 90))
+            if ellipse(px, py, 29, 49, 11.5, 7.5):
                 paint(x, y, (217, 185, 140))
-            if ellipse(px, py, 24, 43, 7, 5):
+            if ellipse(px, py, 24, 46, 5.5, 4):
                 paint(x, y, (91, 70, 56))
-            if ellipse(px, py, 22, 42, 0.8, 0.8) or ellipse(px, py, 26, 42, 0.8, 0.8):
+            if ellipse(px, py, 22, 45, 0.9, 0.7) or ellipse(px, py, 26, 45, 0.9, 0.7):
                 paint(x, y, (217, 185, 140))
-            if ellipse(px, py, 39, 36, 2.5, 2.5):
+            if ellipse(px, py, 40, 39, 2.1, 2.1):
                 paint(x, y, (73, 54, 42))
-            if ellipse(px, py, 39.7, 35.3, 0.8, 0.8):
+            if ellipse(px, py, 40.7, 38.3, 0.7, 0.7):
                 paint(x, y, (255, 250, 240))
-            if path_distance(px, py, [(23, 50), (29, 52), (35, 49)]) < 0.7:
+            if path_distance(px, py, [(35, 27), (32, 36), (37, 43)]) < 1.5 or path_distance(px, py, [(44, 27), (47, 35), (43, 42)]) < 1.5:
+                paint(x, y, (116, 71, 47))
+            if path_distance(px, py, [(24, 54), (29, 56), (34, 53)]) < 0.7:
                 paint(x, y, (73, 54, 42))
     return pixels
 

@@ -1,6 +1,6 @@
-# Hive Swarm
+# Cattle Swarm
 
-Hive Swarm is a local-first workspace for coordinating independent coding agents on a shared task. A coordinator divides work into disjoint assignments, worker sessions implement them in separate Git worktrees, and an independent verifier reviews and tests the integrated result.
+Cattle Swarm is a local-first workspace for coordinating independent coding agents on a shared task. A coordinator divides work into disjoint assignments, worker sessions implement them in separate Git worktrees, and an independent verifier reviews and tests the integrated result.
 
 The application uses a Rust supervisor and Git integration, a Tauri/React desktop interface, and a Python sidecar for the Mistral Studio Agents SDK. Mistral cloud, Ollama, and llama.cpp are supported. Workers can be inspected, messaged, interrupted, approved, and closed individually. Runs, transcripts, shared-board messages, and verification evidence are stored in SQLite.
 
@@ -10,13 +10,13 @@ The supervisor, sidecar, CLI, Git integration, task-tracker fixture, and desktop
 
 Verification completed with:
 
-- 33 Rust tests, 17 Python sidecar tests, and 10 frontend tests
+- 36 Rust tests, 17 Python sidecar tests, and 10 frontend tests
 - Real Agents SDK sessions against deterministic loopback Ollama and llama.cpp-compatible servers
-- Real Tauri desktop planning through both local providers, write-only session tokens, honest vault-failure behavior, and credential-free saved specs
+- Real Tauri desktop swarms through both local providers using bash-form coordinator output normalized to direct commands, write-only session tokens, honest vault-failure behavior, and credential-free saved specs
 - Frontend typechecking, production builds, and zero npm audit vulnerabilities
 - Rendered desktop checks of Highland Light/Dark, Tokyo Night, Catppuccin Latte/Mocha, and the settings dialog
 - Real desktop launches through the cached launcher and staged installed release reaching the compose screen in about 1.3 and 1.1 seconds respectively in the verification sandbox
-- The installed release loading its embedded `tauri://localhost` frontend and completing both local-provider plans through its installed sidecar
+- The installed release and primary `cattle-swarm` command loading the embedded `tauri://localhost` frontend and completing both local-provider swarms through the installed sidecar
 - Earlier real desktop swarm lifecycle, integration, fixture, diff, and verification checks
 
 The local-provider protocol tests use loopback servers rather than downloading a model. They verify the actual SDK request/response path, structured output, endpoint selection, and that cloud credentials are not sent to local providers. The startup measurements include WebDriver session creation and are specific to the verification sandbox.
@@ -29,7 +29,7 @@ The local-provider protocol tests use loopback servers rather than downloading a
 curl -fsSL https://raw.githubusercontent.com/glalagladi/hive-swarm/main/scripts/install-debian.sh | bash
 ```
 
-The installer uses `apt-get` for the Tauri and credential-storage build libraries and downloads Rust, `uv`, and Node.js from their official sources when they are missing or too old. It builds from source, installs the app and sidecar in `~/.local/share/hive-swarm`, and links `hive-swarm` into `~/.local/bin`. Review [scripts/install-debian.sh](scripts/install-debian.sh) before running it if you want to inspect those steps.
+The installer uses `apt-get` for the Tauri and credential-storage build libraries and downloads Rust, `uv`, and Node.js from their official sources when they are missing or too old. It builds from source, installs the app and sidecar in `~/.local/share/hive-swarm`, and links `cattle-swarm` into `~/.local/bin`. The previous `hive-swarm` command remains as a compatibility alias. Review [scripts/install-debian.sh](scripts/install-debian.sh) before running it if you want to inspect those steps.
 
 ### NixOS
 
@@ -37,14 +37,16 @@ The installer uses `apt-get` for the Tauri and credential-storage build librarie
 git clone https://github.com/glalagladi/hive-swarm.git
 cd hive-swarm
 nix-shell --run 'HIVE_NIX=1 ./scripts/install.sh'
-hive-swarm
+cattle-swarm
 ```
 
 [shell.nix](shell.nix) supplies Rust, Node.js 22, Python 3.12, `uv`, D-Bus, and the Tauri libraries. During installation, the launcher captures only the required runtime paths and GUI environment. Subsequent launches execute the binary directly instead of re-evaluating `nix-shell`, avoiding repeated multi-second startup delays. Reinstall after changing `shell.nix` or the Nix runtime environment.
 
 The installed sidecar uses its virtualenv Python directly, so spawning an agent does not repeatedly resolve the project through `uv`.
 
-If `~/.local/bin` is not already on your `PATH`, add it before running `hive-swarm`. The installers also accept `HIVE_INSTALL_ROOT` and `HIVE_BIN_DIR` for a custom prefix.
+If `~/.local/bin` is not already on your `PATH`, add it before running `cattle-swarm`. The installers also accept `HIVE_INSTALL_ROOT` and `HIVE_BIN_DIR` for a custom prefix.
+
+Internal crate, database, event, and credential-vault identifiers retain their existing `hive-*` names so current runs, settings, and saved tokens remain compatible after the visible rename.
 
 ## Model providers and privacy
 
@@ -56,7 +58,7 @@ Select **Mistral cloud**, enter a model such as `mistral-large-latest`, and save
 
 ### Ollama
 
-Select **Ollama**. The default base URL is `http://127.0.0.1:11434`, and Hive uses Ollama's native `/api/chat` API. For example, with Ollama already installed:
+Select **Ollama**. The default base URL is `http://127.0.0.1:11434`, and Cattle Swarm uses Ollama's native `/api/chat` API. For example, with Ollama already installed:
 
 ```bash
 ollama pull qwen2.5-coder:7b
@@ -79,8 +81,8 @@ The default base URL is `http://127.0.0.1:8080/v1`. Set the model name expected 
 
 - Non-secret preferences are stored in SQLite.
 - Tokens can be saved per provider in the operating system credential vault, using the `local.hive.swarm` service.
-- If no vault is available, Hive reports that fact and offers an explicit **Session only** choice. Session tokens remain in memory until the app closes.
-- Hive never silently falls back to plaintext token storage.
+- If no vault is available, Cattle Swarm reports that fact and offers an explicit **Session only** choice. Session tokens remain in memory until the app closes.
+- Cattle Swarm never silently falls back to plaintext token storage.
 - Saved tokens are never returned to the frontend and are not written to settings, `AgentSpec.spec_json`, transcripts, events, or logs.
 - Ollama and llama.cpp worker processes do not inherit `MISTRAL_API_KEY` or `OPENAI_API_KEY`. llama.cpp receives only its provider-specific credential, or the non-secret `local-only` placeholder required by the SDK when no token is configured.
 
@@ -96,7 +98,7 @@ Rust validates plan ownership and commands, creates worktrees, persists events, 
 
 Board mentions reach active workers immediately. Idle workers receive a persistent transcript mention without being reactivated, which prevents acknowledgement loops; direct user messages can still wake them.
 
-File tools enforce resolved-path containment, write ownership, sensitive-file denial, and size limits. Commands execute directly without a shell and must match an allowlisted prefix. Subprocess environments omit API credentials unless the selected provider requires them. Allowlisted build and test commands still execute project code on the host, so use Hive only with repositories you trust.
+File tools enforce resolved-path containment, write ownership, sensitive-file denial, and size limits. Commands execute directly without a shell and must match an allowlisted prefix. Simple `bash -c` and `bash -lc` plan entries are parsed and normalized to direct commands; shell chaining, redirection, substitution, and non-allowlisted inner programs are rejected. Subprocess environments omit API credentials unless the selected provider requires them. Allowlisted build and test commands still execute project code on the host, so use Cattle Swarm only with repositories you trust.
 
 ## Requirements
 
