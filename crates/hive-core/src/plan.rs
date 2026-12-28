@@ -208,9 +208,10 @@ fn validate_command(command: &CommandSpec) -> Result<()> {
     }
     match command.program.as_str() {
         "cargo" => {
-            let is_version = command.args.len() == 1 && command.args[0] == "--version";
+            let is_allowed_query = command.args.as_slice() == ["--version"]
+                || command.args.as_slice() == ["metadata", "--no-deps", "--format-version", "1"];
             let allowed = ["test", "check", "clippy", "fmt", "build"];
-            if !is_version
+            if !is_allowed_query
                 && command
                     .args
                     .first()
@@ -311,6 +312,64 @@ mod tests {
             vec!["--version".into(), "--verbose".into()],
         )];
         assert!(normalize_plan(&value).is_err());
+    }
+
+    #[test]
+    fn accepts_cargo_metadata_without_dependencies() {
+        let mut value = plan();
+        value.workers[0].allowed_commands = vec![CommandSpec::new(
+            "cargo",
+            vec![
+                "metadata".into(),
+                "--no-deps".into(),
+                "--format-version".into(),
+                "1".into(),
+            ],
+        )];
+        value.verification_commands = vec![CommandSpec::new(
+            "bash",
+            vec![
+                "-c".into(),
+                "cargo metadata --no-deps --format-version 1".into(),
+            ],
+        )];
+
+        let normalized = normalize_plan(&value).unwrap();
+
+        assert_eq!(
+            normalized.verification_commands[0],
+            CommandSpec::new(
+                "cargo",
+                vec![
+                    "metadata".into(),
+                    "--no-deps".into(),
+                    "--format-version".into(),
+                    "1".into(),
+                ],
+            )
+        );
+    }
+
+    #[test]
+    fn rejects_cargo_metadata_outside_the_allowed_form() {
+        for args in [
+            vec!["metadata", "--format-version", "1"],
+            vec!["metadata", "--no-deps", "--format-version", "2"],
+            vec![
+                "metadata",
+                "--no-deps",
+                "--format-version",
+                "1",
+                "--verbose",
+            ],
+        ] {
+            let mut value = plan();
+            value.verification_commands = vec![CommandSpec::new(
+                "cargo",
+                args.into_iter().map(String::from).collect(),
+            )];
+            assert!(normalize_plan(&value).is_err());
+        }
     }
 
     #[test]
