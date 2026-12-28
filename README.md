@@ -1,22 +1,25 @@
 # Hive Swarm
 
-Hive Swarm is a local-first workspace for coordinating Mistral Studio Agent sessions on a shared coding task. A coordinator divides work into disjoint assignments, independent worker sessions implement them in separate Git worktrees, and an independent verifier reviews and tests the integrated result.
+Hive Swarm is a local-first workspace for coordinating independent coding agents on a shared task. A coordinator divides work into disjoint assignments, worker sessions implement them in separate Git worktrees, and an independent verifier reviews and tests the integrated result.
 
-The application uses a Rust supervisor and Git integration, a Tauri/React desktop interface, and a Python sidecar for the Mistral Studio Agents SDK. Workers can be inspected, messaged, interrupted, approved, and closed individually. Runs, transcripts, shared-board messages, and verification evidence are stored in SQLite.
+The application uses a Rust supervisor and Git integration, a Tauri/React desktop interface, and a Python sidecar for the Mistral Studio Agents SDK. Mistral cloud, Ollama, and llama.cpp are supported. Workers can be inspected, messaged, interrupted, approved, and closed individually. Runs, transcripts, shared-board messages, and verification evidence are stored in SQLite.
 
 ## Status
 
-The supervisor, sidecar, CLI, Git integration, task-tracker fixture, and desktop interface are implemented. The desktop includes task composition, plan review, a live hexagonal worker comb, a shared board, transcripts, tool approvals, worker controls, run history, diff review, and verification evidence. Debian and NixOS source installers are included.
+The supervisor, sidecar, CLI, Git integration, task-tracker fixture, and desktop interface are implemented. The desktop includes task composition, plan review, a live worker comb, a shared board, transcripts, tool approvals, worker controls, run history, diff review, verification evidence, provider settings, secure token controls, and selectable light/dark themes.
 
 Verification completed with:
 
-- 28 Rust tests, 14 Python sidecar tests, and 6 frontend tests
-- A real Tauri desktop run with a coordinator that stayed alive after planning and accepted message/interrupt commands
-- Three real ask-mode workers with approvals answered through the desktop
-- Integration, an independent verifier, and all 13 fixture tests passing
-- Saved diff and verification views, exact run deep-links, individual close with two surviving workers, and full swarm shutdown
-- A feature-enabled release build launched with its embedded frontend at `tauri://localhost`
-- A staged Debian installation completed a real coordinator plan outside the checkout; the Nix expression and launcher were validated without a full Nix GUI rebuild
+- 33 Rust tests, 17 Python sidecar tests, and 10 frontend tests
+- Real Agents SDK sessions against deterministic loopback Ollama and llama.cpp-compatible servers
+- Real Tauri desktop planning through both local providers, write-only session tokens, honest vault-failure behavior, and credential-free saved specs
+- Frontend typechecking, production builds, and zero npm audit vulnerabilities
+- Rendered desktop checks of Highland Light/Dark, Tokyo Night, Catppuccin Latte/Mocha, and the settings dialog
+- Real desktop launches through the cached launcher and staged installed release reaching the compose screen in about 1.3 and 1.1 seconds respectively in the verification sandbox
+- The installed release loading its embedded `tauri://localhost` frontend and completing both local-provider plans through its installed sidecar
+- Earlier real desktop swarm lifecycle, integration, fixture, diff, and verification checks
+
+The local-provider protocol tests use loopback servers rather than downloading a model. They verify the actual SDK request/response path, structured output, endpoint selection, and that cloud credentials are not sent to local providers. The startup measurements include WebDriver session creation and are specific to the verification sandbox.
 
 ## Install
 
@@ -26,7 +29,7 @@ Verification completed with:
 curl -fsSL https://raw.githubusercontent.com/glalagladi/hive-swarm/main/scripts/install-debian.sh | bash
 ```
 
-The installer uses `apt-get` for the Tauri libraries and downloads Rust, `uv`, and Node.js from their official sources when they are missing or too old. It builds from source, installs the app and sidecar in `~/.local/share/hive-swarm`, and links `hive-swarm` into `~/.local/bin`. Review [scripts/install-debian.sh](scripts/install-debian.sh) before running it if you want to inspect those steps.
+The installer uses `apt-get` for the Tauri and credential-storage build libraries and downloads Rust, `uv`, and Node.js from their official sources when they are missing or too old. It builds from source, installs the app and sidecar in `~/.local/share/hive-swarm`, and links `hive-swarm` into `~/.local/bin`. Review [scripts/install-debian.sh](scripts/install-debian.sh) before running it if you want to inspect those steps.
 
 ### NixOS
 
@@ -37,9 +40,53 @@ nix-shell --run 'HIVE_NIX=1 ./scripts/install.sh'
 hive-swarm
 ```
 
-[shell.nix](shell.nix) supplies Rust, Node.js 22, Python 3.12, `uv`, and the Tauri libraries. The installed Nix launcher re-enters that shell when you run `hive-swarm`, so the runtime libraries remain available.
+[shell.nix](shell.nix) supplies Rust, Node.js 22, Python 3.12, `uv`, D-Bus, and the Tauri libraries. During installation, the launcher captures only the required runtime paths and GUI environment. Subsequent launches execute the binary directly instead of re-evaluating `nix-shell`, avoiding repeated multi-second startup delays. Reinstall after changing `shell.nix` or the Nix runtime environment.
 
-Set `MISTRAL_API_KEY` in your environment before planning a swarm. If `~/.local/bin` is not already on your `PATH`, add it before running `hive-swarm`. The installers also accept `HIVE_INSTALL_ROOT` and `HIVE_BIN_DIR` for a custom prefix.
+The installed sidecar uses its virtualenv Python directly, so spawning an agent does not repeatedly resolve the project through `uv`.
+
+If `~/.local/bin` is not already on your `PATH`, add it before running `hive-swarm`. The installers also accept `HIVE_INSTALL_ROOT` and `HIVE_BIN_DIR` for a custom prefix.
+
+## Model providers and privacy
+
+Open **Settings** to configure the provider, model, base URL, default repository, approval behavior, plan/verification/command timeouts, token, and appearance. No environment variable is required when settings are configured in the GUI.
+
+### Mistral cloud
+
+Select **Mistral cloud**, enter a model such as `mistral-large-latest`, and save a token. `MISTRAL_API_KEY` from the process environment is also supported.
+
+### Ollama
+
+Select **Ollama**. The default base URL is `http://127.0.0.1:11434`, and Hive uses Ollama's native `/api/chat` API. For example, with Ollama already installed:
+
+```bash
+ollama pull qwen2.5-coder:7b
+ollama serve
+```
+
+Enter the pulled model name in Settings. Ollama's native provider does not use an API token.
+
+### llama.cpp
+
+Select **llama.cpp** and start `llama-server` with an OpenAI-compatible endpoint bound to loopback:
+
+```bash
+llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080
+```
+
+The default base URL is `http://127.0.0.1:8080/v1`. Set the model name expected by your server. A token is optional; if the server requires one, save it in Settings.
+
+### Token storage
+
+- Non-secret preferences are stored in SQLite.
+- Tokens can be saved per provider in the operating system credential vault, using the `local.hive.swarm` service.
+- If no vault is available, Hive reports that fact and offers an explicit **Session only** choice. Session tokens remain in memory until the app closes.
+- Hive never silently falls back to plaintext token storage.
+- Saved tokens are never returned to the frontend and are not written to settings, `AgentSpec.spec_json`, transcripts, events, or logs.
+- Ollama and llama.cpp worker processes do not inherit `MISTRAL_API_KEY` or `OPENAI_API_KEY`. llama.cpp receives only its provider-specific credential, or the non-secret `local-only` placeholder required by the SDK when no token is configured.
+
+### Appearance
+
+Highland Light and Highland Dark use the original Highland cattle artwork and warm neutral palette. Tokyo Night is always dark. Catppuccin uses Latte in light mode and Mocha in dark mode.
 
 ## Architecture
 
@@ -49,7 +96,7 @@ Rust validates plan ownership and commands, creates worktrees, persists events, 
 
 Board mentions reach active workers immediately. Idle workers receive a persistent transcript mention without being reactivated, which prevents acknowledgement loops; direct user messages can still wake them.
 
-File tools enforce resolved-path containment, write ownership, sensitive-file denial, and size limits. Commands execute directly without a shell and must match an allowlisted prefix. Subprocess environments omit API credentials. Allowlisted build and test commands still execute project code on the host, so use Hive only with repositories you trust.
+File tools enforce resolved-path containment, write ownership, sensitive-file denial, and size limits. Commands execute directly without a shell and must match an allowlisted prefix. Subprocess environments omit API credentials unless the selected provider requires them. Allowlisted build and test commands still execute project code on the host, so use Hive only with repositories you trust.
 
 ## Requirements
 
@@ -57,8 +104,9 @@ File tools enforce resolved-path containment, write ownership, sensitive-file de
 - Python 3.12 or 3.13 and `uv`
 - Git
 - Node.js 22 or newer
-- `MISTRAL_API_KEY` in your local environment
 - Tauri 2 system dependencies for your operating system
+- D-Bus development files for credential-vault support
+- Mistral, Ollama, or llama.cpp; no particular provider is required at install time
 
 On Debian or Ubuntu, install the Linux build dependencies with:
 
@@ -68,10 +116,10 @@ sudo apt-get install -y --no-install-recommends \
   pkg-config build-essential libglib2.0-dev libgtk-3-dev \
   libwebkit2gtk-4.1-dev libsoup-3.0-dev \
   libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev \
-  librsvg2-dev libxdo-dev libssl-dev
+  librsvg2-dev libxdo-dev libssl-dev libdbus-1-dev
 ```
 
-Do not commit or share your API key.
+Do not commit or share your API tokens.
 
 ## Desktop development
 
@@ -103,6 +151,12 @@ cargo build --release -p hive-desktop --features custom-protocol
 
 The explicit browser preview at `http://127.0.0.1:1420/?mock=1` uses fixture data only. Normal desktop use invokes the real Rust backend.
 
+Regenerate the Highland application icon with:
+
+```bash
+python3 scripts/generate-icon.py
+```
+
 ## Deterministic checks
 
 ```bash
@@ -128,6 +182,8 @@ scripts/smoke-fixture.sh smoke
 scripts/smoke-fixture.sh lifecycle
 ```
 
+These CLI fixture scripts use the default Mistral provider and require `MISTRAL_API_KEY`. The desktop GUI can use Mistral, Ollama, or llama.cpp through Settings.
+
 `plan` asks a real coordinator to decompose the fixture. `smoke` runs the included disjoint plan through three workers, integration, an independent verifier, and deterministic tests. `lifecycle` starts two real sessions, closes one while both are running, and checks that the other finishes.
 
-Parallel agents consume API quota faster than a single agent and may incur Mistral API charges.
+Parallel agents consume provider capacity faster than a single agent. Cloud providers may incur API charges; local providers use your own compute.

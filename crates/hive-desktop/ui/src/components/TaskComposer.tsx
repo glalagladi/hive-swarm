@@ -1,15 +1,16 @@
 import { ArrowRight } from "lucide-react";
-import type { ApprovalMode } from "../types";
+import { providerLabel } from "../appearance";
+import type { ApprovalMode, Provider } from "../types";
 
 interface TaskComposerProps {
   repo: string;
   task: string;
   model: string;
+  provider: Provider;
   approvalMode: ApprovalMode;
   busy: boolean;
   onRepoChange: (value: string) => void;
   onTaskChange: (value: string) => void;
-  onModelChange: (value: string) => void;
   onApprovalModeChange: (value: ApprovalMode) => void;
   onSubmit: () => void;
 }
@@ -18,11 +19,11 @@ export function TaskComposer({
   repo,
   task,
   model,
+  provider,
   approvalMode,
   busy,
   onRepoChange,
   onTaskChange,
-  onModelChange,
   onApprovalModeChange,
   onSubmit,
 }: TaskComposerProps) {
@@ -59,10 +60,10 @@ export function TaskComposer({
         />
       </label>
       <div className="form-row">
-        <label className="field">
+        <div className="field composer-model">
           <span>Model</span>
-          <input value={model} onChange={(event) => onModelChange(event.target.value)} required />
-        </label>
+          <p><strong>{providerLabel(provider)}</strong><code>{model}</code></p>
+        </div>
         <label className="field">
           <span>Tool approvals</span>
           <select

@@ -9,6 +9,29 @@ export type WorkerStatus =
 
 export type AgentRole = "coordinator" | "worker" | "verifier";
 export type ApprovalMode = "auto" | "ask";
+export type Provider = "mistral" | "ollama" | "llama_cpp";
+export type Theme = "highland" | "tokyo_night" | "catppuccin";
+export type TokenSource = "vault" | "session" | "environment" | "none";
+
+export interface Settings {
+  provider: Provider;
+  model: string;
+  base_url: string;
+  plan_timeout: number;
+  verification_timeout: number;
+  command_timeout: number;
+  approval_mode: ApprovalMode;
+  theme: Theme;
+  dark_mode: boolean;
+  repository: string;
+}
+
+export interface SettingsView extends Settings {
+  has_token: boolean;
+  token_source: TokenSource;
+  vault_available: boolean;
+  vault_error: string | null;
+}
 
 export interface CommandSpec {
   program: string;

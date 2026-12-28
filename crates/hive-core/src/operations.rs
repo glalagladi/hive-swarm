@@ -10,8 +10,8 @@ use uuid::Uuid;
 use crate::error::{HiveError, Result};
 use crate::git::verify_commands;
 use crate::model::{
-    AgentRole, AgentSpec, ApprovalMode, BoardPost, CommandSpec, Plan, Run, VerificationRecord,
-    Worker, WorkerStatus,
+    AgentRole, AgentSpec, ApprovalMode, BoardPost, CommandSpec, Plan, Provider, Run,
+    VerificationRecord, Worker, WorkerStatus,
 };
 use crate::plan::{validate_plan, validate_spec};
 use crate::storage::Storage;
@@ -68,6 +68,8 @@ pub async fn coordinate(
         name: "coordinator".into(),
         role: AgentRole::Coordinator,
         model: options.model.clone(),
+        provider: Provider::Mistral,
+        base_url: None,
         instructions: "You are the Hive Swarm coordinator. Inspect the repository and return only a structured plan. Divide work into at most eight named workers with disjoint relative ownership paths. Every worker needs a focused objective, measurable done criteria, and only the allowlisted commands it needs. Use lowercase names with hyphens. Never assign .git, .hive, absolute paths, or parent paths. Include at least one deterministic verification command. Prefer independent crates, packages, or files. Do not edit files. After the plan is accepted, use the shared board to coordinate mentions and report evidence.".into(),
         initial_prompt: format!(
             "Repository task:\n{}\n\nInspect SPEC.md, Cargo.toml files, and source tests when present. Assign independent workers and package-scoped Cargo test commands where possible. The final verification must run cargo test --workspace for Rust fixtures.",
@@ -143,6 +145,8 @@ pub async fn integrate_and_verify(
         name: "verifier".into(),
         role: AgentRole::Verifier,
         model: model.into(),
+        provider: Provider::Mistral,
+        base_url: None,
         instructions: "You are the independent Hive Swarm verifier. Review the integrated changes and run every allowlisted verification command once. Do not edit files, weaken tests, skip failures, or run redundant commands. Finish as soon as the evidence is complete. Return only a concise structured report with a summary under 500 characters and at most 10 failures. Never include commit hashes or repeated command output. Set passed to true only when direct command evidence shows every check passed and the implementation satisfies the task. Report exact failures otherwise.".into(),
         initial_prompt: format!(
             "Task: {}\nReview the integrated workspace, recent commits, and shared board. Run each of these commands once:\n{}\nAlso inspect git diff, git status, and git log once. Do not run additional or redundant commands. Return only the concise structured verification report.",

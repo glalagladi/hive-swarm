@@ -9,13 +9,16 @@ import {
   RefreshCw,
   ScrollText,
   Send,
+  Settings2,
   Square,
   X,
 } from "lucide-react";
 import { api } from "./api";
-import { BeeMascot } from "./components/BeeMascot";
+import { appearanceTheme, providerLabel } from "./appearance";
 import { CombCell } from "./components/CombCell";
+import { HighlandMascot, HighlandMark } from "./components/HighlandMascot";
 import { PlanReview } from "./components/PlanReview";
+import { SettingsPanel } from "./components/SettingsPanel";
 import { TaskComposer } from "./components/TaskComposer";
 import { Transcript } from "./components/Transcript";
 import { VerificationView } from "./components/VerificationView";
@@ -26,8 +29,11 @@ import type {
   DiffReview,
   EventRecord,
   Plan,
+  Provider,
   Run,
   RunDetail,
+  Settings,
+  SettingsView,
 } from "./types";
 
 type Tab = "board" | "transcript" | "diff" | "tests";
@@ -54,10 +60,13 @@ export default function App() {
   const [verificationSummary, setVerificationSummary] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [settingsView, setSettingsView] = useState<SettingsView | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const activeRunId = detail?.run.id ?? planRunId;
   const selectedWorker = detail?.workers.find((worker) => worker.id === selectedWorkerId) ?? null;
   const mode = reviewingPlan && plan ? "plan" : detail ? "run" : "compose";
+  const provider = settingsView?.provider ?? "mistral";
 
   const refreshRuns = useCallback(async () => {
     setRuns(await api.listRuns());
@@ -106,6 +115,24 @@ export default function App() {
     },
     [refreshDetail, refreshEvents],
   );
+
+  useEffect(() => {
+    void api.getSettings().then((next) => {
+      setSettingsView(next);
+      setModel(next.model);
+      setApprovalMode(next.approval_mode);
+      setRepo((current) => current || next.repository);
+    }).catch((cause) => setError(String(cause)));
+  }, []);
+
+  useEffect(() => {
+    if (!settingsView) {
+      return;
+    }
+    const theme = appearanceTheme(settingsView);
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme.includes("dark") || theme.includes("night") || theme.includes("mocha") ? "dark" : "light";
+  }, [settingsView]);
 
   useEffect(() => {
     void api
@@ -177,21 +204,47 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [activeRunId, selectedWorkerId, refreshDetail, refreshEvents]);
 
-  async function perform(key: string, action: () => Promise<void>) {
+  async function perform(key: string, action: () => Promise<void>): Promise<boolean> {
     setBusy(key);
     setError(null);
     try {
       await action();
+      return true;
     } catch (cause) {
       setError(String(cause));
+      return false;
     } finally {
       setBusy(null);
     }
   }
 
+  async function handleSaveSettings(settings: Settings): Promise<boolean> {
+    return perform("settings", async () => {
+      const next = await api.saveSettings(settings);
+      setSettingsView(next);
+      setApprovalMode(next.approval_mode);
+      if (!planRunId) {
+        setModel(next.model);
+        setRepo(next.repository);
+      }
+    });
+  }
+
+  async function handleSaveToken(provider: Provider, token: string, sessionOnly: boolean): Promise<boolean> {
+    return perform("token", async () => {
+      setSettingsView(await api.saveToken(provider, token, sessionOnly));
+    });
+  }
+
+  async function handleClearToken(provider: Provider): Promise<boolean> {
+    return perform("token", async () => {
+      setSettingsView(await api.clearToken(provider));
+    });
+  }
+
   async function handlePlan() {
     await perform("plan", async () => {
-      const result = await api.planSwarm(repo, task, model);
+      const result = await api.planSwarm(repo, task);
       setPlan(result.plan);
       setPlanRunId(result.run_id);
       setReviewingPlan(true);
@@ -205,7 +258,7 @@ export default function App() {
       return;
     }
     await perform("start", async () => {
-      const next = await api.startSwarm(planRunId, plan, model, approvalMode);
+      const next = await api.startSwarm(planRunId, plan, approvalMode);
       setDetail(next);
       setReviewingPlan(false);
       setPlan(null);
@@ -229,6 +282,9 @@ export default function App() {
     setVerificationSummary(null);
     setView("board");
     setError(null);
+    setRepo(settingsView?.repository ?? "");
+    setModel(settingsView?.model ?? "mistral-large-latest");
+    setApprovalMode(settingsView?.approval_mode ?? "ask");
   }
 
   async function handleReject() {
@@ -312,7 +368,7 @@ export default function App() {
       return;
     }
     await perform("integrate", async () => {
-      const summary = await api.integrateVerify(activeRunId, model);
+      const summary = await api.integrateVerify(activeRunId);
       setVerificationSummary(summary.passed);
       await refreshDetail(activeRunId);
       setDiff(await api.getDiffReview(activeRunId));
@@ -349,16 +405,19 @@ export default function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <svg viewBox="0 0 32 32" aria-hidden="true">
-            <polygon points="9,2 23,2 30,16 23,30 9,30 2,16" fill="#F2C14E" stroke="#2D2A26" strokeWidth="2" />
-            <path d="M11 12 H21 M11 17 H21 M11 22 H17" stroke="#2D2A26" strokeWidth="2" strokeLinecap="round" />
-          </svg>
+          <HighlandMark />
           <span>Hive Swarm</span>
         </div>
-        <button className="button new-task" type="button" onClick={resetComposer}>
-          <Plus size={16} strokeWidth={1.5} />
-          New task
-        </button>
+        <div className="sidebar-actions">
+          <button className="button new-task" type="button" onClick={resetComposer}>
+            <Plus size={16} strokeWidth={1.5} />
+            New task
+          </button>
+          <button className="button new-task" type="button" onClick={() => { setError(null); setSettingsOpen(true); }}>
+            <Settings2 size={16} strokeWidth={1.5} />
+            Settings
+          </button>
+        </div>
         <nav className="run-nav" aria-label="Runs">
           <div className="nav-label">Runs</div>
           <div className="run-list">
@@ -378,8 +437,8 @@ export default function App() {
           </div>
         </nav>
         <div className="sidebar-footer">
-          <span className="runtime-status"><span className="status-dot" />Local runtime</span>
-          <p>Agents never push automatically</p>
+          <span className="runtime-status"><span className="status-dot" />{providerLabel(provider)}</span>
+          <p>Local supervisor · no automatic pushes</p>
         </div>
       </aside>
 
@@ -396,22 +455,22 @@ export default function App() {
         {mode === "compose" && (
           <div className="compose-hero">
             <section className="hero-copy">
-              <p className="section-kicker">Local agent swarm</p>
+              <p className="section-kicker">Local-first agent swarm</p>
               <h1>Give your swarm a clear task</h1>
               <p className="hero-description">
                 Split independent work, keep every worker visible, and verify the integrated result before you review the diff.
               </p>
-              <BeeMascot className="bee-mascot" />
+              <HighlandMascot className="highland-mascot" />
             </section>
             <TaskComposer
               repo={repo}
               task={task}
               model={model}
+              provider={provider}
               approvalMode={approvalMode}
               busy={busy === "plan"}
               onRepoChange={setRepo}
               onTaskChange={setTask}
-              onModelChange={setModel}
               onApprovalModeChange={setApprovalMode}
               onSubmit={() => void handlePlan()}
             />
@@ -424,7 +483,6 @@ export default function App() {
             model={model}
             approvalMode={approvalMode}
             busy={busy !== null}
-            onModelChange={setModel}
             onApprovalModeChange={setApprovalMode}
             onStart={() => void handleStart()}
             onReject={() => void handleReject()}
@@ -592,6 +650,18 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {settingsOpen && settingsView && (
+        <SettingsPanel
+          initial={settingsView}
+          busy={busy !== null}
+          error={error}
+          onClose={() => setSettingsOpen(false)}
+          onSave={handleSaveSettings}
+          onSaveToken={handleSaveToken}
+          onClearToken={handleClearToken}
+        />
+      )}
     </div>
   );
 }

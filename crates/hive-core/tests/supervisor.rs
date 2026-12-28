@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hive_core::{
-    AgentRole, AgentSpec, ApprovalMode, CommandSpec, HiveError, Run, SidecarConfig, Storage,
-    Supervisor, Worker, WorkerStatus,
+    AgentRole, AgentSpec, ApprovalMode, CommandSpec, HiveError, Provider, Run, SidecarConfig,
+    Storage, Supervisor, Worker, WorkerStatus,
 };
 use uuid::Uuid;
 
@@ -49,6 +49,8 @@ impl Fixture {
             name: name.into(),
             role: AgentRole::Worker,
             model: "fake-model".into(),
+            provider: Provider::Mistral,
+            base_url: None,
             instructions: "Follow the test instructions".into(),
             initial_prompt: prompt.into(),
             workspace: self.workspace.clone(),
@@ -112,6 +114,8 @@ async fn spawns_and_closes_worker_idempotently() {
         .unwrap();
     assert_eq!(finished.status, WorkerStatus::Idle);
     assert!(finished.session_id.is_some());
+    let spec: serde_json::Value = serde_json::from_str(&finished.spec_json).unwrap();
+    assert_eq!(spec["max_command_seconds"], 10);
     fixture.supervisor.close(worker.id).await.unwrap();
     fixture.supervisor.close(worker.id).await.unwrap();
     assert_eq!(

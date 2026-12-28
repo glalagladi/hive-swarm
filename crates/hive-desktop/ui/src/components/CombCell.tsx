@@ -2,13 +2,13 @@ import type { CSSProperties } from "react";
 import type { Worker, WorkerStatus } from "../types";
 
 const statusColors: Record<WorkerStatus, string> = {
-  spawning: "#A86F00",
-  running: "#A86F00",
-  waiting: "#4B6B7A",
-  idle: "#4F6F52",
-  closing: "#7A756D",
-  closed: "#7A756D",
-  failed: "#9B4A42",
+  spawning: "var(--accent)",
+  running: "var(--accent)",
+  waiting: "var(--blue)",
+  idle: "var(--green)",
+  closing: "var(--muted)",
+  closed: "var(--muted)",
+  failed: "var(--red)",
 };
 
 interface CombCellProps {
@@ -33,8 +33,8 @@ export function CombCell({ worker, selected, onSelect }: CombCellProps) {
       <svg className="comb-shape" viewBox="0 0 120 104" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <polygon
           points="30,2 90,2 118,52 90,102 30,102 2,52"
-          fill={selected ? "#FFF7E0" : "#FFFEFA"}
-          stroke={selected ? "#A86F00" : "#D8D1C4"}
+          fill={selected ? "var(--comb-selected)" : "var(--surface)"}
+          stroke={selected ? "var(--accent)" : "var(--border-strong)"}
           strokeWidth={selected ? 2 : 1}
           strokeLinejoin="round"
         />

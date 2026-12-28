@@ -10,10 +10,11 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::error::{HiveError, Result};
 use crate::git::{WorkerChanges, create_worktree, integrate_workers};
-use crate::model::{AgentRole, AgentSpec, ApprovalMode, Plan, Run, Worker, WorkerStatus};
+use crate::model::{AgentRole, AgentSpec, ApprovalMode, Plan, Provider, Run, Worker, WorkerStatus};
 use crate::plan::{validate_plan, validate_spec};
 use crate::storage::Storage;
 
@@ -47,6 +48,19 @@ impl SidecarConfig {
             working_directory: script.parent().unwrap_or(Path::new(".")).into(),
         }
     }
+
+    pub fn installed(sidecar_directory: &Path) -> Self {
+        let python = sidecar_directory.join(".venv/bin/python");
+        if python.is_file() {
+            Self {
+                program: python,
+                args: vec!["-m".into(), "hive_sidecar".into()],
+                working_directory: sidecar_directory.into(),
+            }
+        } else {
+            Self::uv(sidecar_directory)
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +68,62 @@ pub struct SupervisorEvent {
     pub worker_id: Uuid,
     pub kind: String,
     pub payload: Value,
+}
+
+#[derive(Clone)]
+pub struct RuntimeOptions {
+    provider: Option<Provider>,
+    model: String,
+    base_url: Option<String>,
+    api_key: Option<Zeroizing<String>>,
+    command_timeout: Option<u64>,
+}
+
+impl RuntimeOptions {
+    pub fn new(
+        provider: Provider,
+        model: String,
+        base_url: Option<String>,
+        api_key: Option<String>,
+        command_timeout: u64,
+    ) -> Self {
+        Self {
+            provider: Some(provider),
+            model,
+            base_url,
+            api_key: api_key.map(Zeroizing::new),
+            command_timeout: Some(command_timeout),
+        }
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+}
+
+impl Default for RuntimeOptions {
+    fn default() -> Self {
+        Self {
+            provider: None,
+            model: "mistral-large-latest".into(),
+            base_url: None,
+            api_key: None,
+            command_timeout: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for RuntimeOptions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RuntimeOptions")
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("base_url", &self.base_url)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[redacted]"))
+            .field("command_timeout", &self.command_timeout)
+            .finish()
+    }
 }
 
 #[derive(Clone)]
@@ -65,6 +135,7 @@ struct Inner {
     storage: Storage,
     database_path: PathBuf,
     sidecar: SidecarConfig,
+    runtime: RuntimeOptions,
     handles: Mutex<HashMap<Uuid, WorkerHandle>>,
     events: broadcast::Sender<SupervisorEvent>,
 }
@@ -78,12 +149,22 @@ struct WorkerHandle {
 
 impl Supervisor {
     pub fn new(storage: Storage, database_path: PathBuf, sidecar: SidecarConfig) -> Self {
+        Self::with_runtime(storage, database_path, sidecar, RuntimeOptions::default())
+    }
+
+    pub fn with_runtime(
+        storage: Storage,
+        database_path: PathBuf,
+        sidecar: SidecarConfig,
+        runtime: RuntimeOptions,
+    ) -> Self {
         let (events, _) = broadcast::channel(1024);
         Self {
             inner: Arc::new(Inner {
                 storage,
                 database_path,
                 sidecar,
+                runtime,
                 handles: Mutex::new(HashMap::new()),
                 events,
             }),
@@ -98,12 +179,15 @@ impl Supervisor {
         self.inner.database_path.clone()
     }
 
+    pub fn model(&self) -> &str {
+        self.inner.runtime.model()
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<SupervisorEvent> {
         self.inner.events.subscribe()
     }
 
     pub async fn spawn_agent(&self, spec: AgentSpec) -> Result<Worker> {
-        validate_spec(&spec)?;
         self.inner.storage.get_run(spec.run_id)?;
         let workspace = std::fs::canonicalize(&spec.workspace)?;
         if !workspace.is_dir() {
@@ -114,6 +198,14 @@ impl Supervisor {
         }
         let mut spec = spec;
         spec.workspace = workspace;
+        if let Some(provider) = self.inner.runtime.provider {
+            spec.provider = provider;
+            spec.base_url = self.inner.runtime.base_url.clone();
+        }
+        if let Some(command_timeout) = self.inner.runtime.command_timeout {
+            spec.max_command_seconds = command_timeout;
+        }
+        validate_spec(&spec)?;
         let id = Uuid::new_v4();
         self.inner.storage.insert_worker(id, &spec)?;
 
@@ -126,6 +218,11 @@ impl Supervisor {
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .env("PYTHONUNBUFFERED", "1");
+        configure_provider_environment(
+            &mut command,
+            spec.provider,
+            self.inner.runtime.api_key.as_ref().map(|key| key.as_str()),
+        );
         let mut child = command.spawn().map_err(|error| {
             HiveError::Sidecar(format!(
                 "could not start {}: {error}",
@@ -208,6 +305,8 @@ impl Supervisor {
                 name: worker.name.clone(),
                 role: AgentRole::Worker,
                 model: model.into(),
+                provider: Provider::Mistral,
+                base_url: None,
                 instructions: format!(
                     "You are the {} worker in a Hive Swarm. Implement only the assigned objective. Keep changes inside the owned paths. Run only allowlisted commands. Report evidence, not assumptions.",
                     worker.role
@@ -418,6 +517,32 @@ impl Supervisor {
             .storage
             .set_integration_workspace(run.id, &integration)?;
         Ok(integration)
+    }
+}
+
+fn configure_provider_environment(
+    command: &mut Command,
+    provider: Provider,
+    api_key: Option<&str>,
+) {
+    command.env_remove("HIVE_LLAMA_CPP_API_KEY");
+    match provider {
+        Provider::Mistral => {
+            if let Some(api_key) = api_key {
+                command.env("MISTRAL_API_KEY", api_key);
+            }
+        }
+        Provider::Ollama => {
+            command
+                .env_remove("MISTRAL_API_KEY")
+                .env_remove("OPENAI_API_KEY");
+        }
+        Provider::LlamaCpp => {
+            command
+                .env_remove("MISTRAL_API_KEY")
+                .env_remove("OPENAI_API_KEY")
+                .env("HIVE_LLAMA_CPP_API_KEY", api_key.unwrap_or("local-only"));
+        }
     }
 }
 
@@ -642,4 +767,45 @@ async fn route_board_post(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    fn environment(provider: Provider, api_key: Option<&str>) -> HashMap<String, Option<String>> {
+        let mut command = Command::new("python3");
+        configure_provider_environment(&mut command, provider, api_key);
+        command
+            .as_std()
+            .get_envs()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.map(|value| value.to_string_lossy().into_owned()),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ollama_removes_cloud_and_openai_credentials() {
+        let environment = environment(Provider::Ollama, None);
+        assert_eq!(environment.get("MISTRAL_API_KEY"), Some(&None));
+        assert_eq!(environment.get("OPENAI_API_KEY"), Some(&None));
+        assert_eq!(environment.get("HIVE_LLAMA_CPP_API_KEY"), Some(&None));
+    }
+
+    #[test]
+    fn llama_cpp_uses_only_its_provider_credential() {
+        let environment = environment(Provider::LlamaCpp, None);
+        assert_eq!(environment.get("MISTRAL_API_KEY"), Some(&None));
+        assert_eq!(environment.get("OPENAI_API_KEY"), Some(&None));
+        assert_eq!(
+            environment.get("HIVE_LLAMA_CPP_API_KEY"),
+            Some(&Some("local-only".into()))
+        );
+    }
 }

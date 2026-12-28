@@ -6,6 +6,7 @@ import {
   mockEvents,
   mockPlan,
   mockRuns,
+  mockSettings,
 } from "./mock";
 import type {
   ApprovalMode,
@@ -14,15 +15,57 @@ import type {
   HiveEvent,
   Plan,
   PlanView,
+  Provider,
   Run,
   RunDetail,
+  Settings,
+  SettingsView,
   VerificationRecord,
 } from "./types";
 
 const isMock = new URLSearchParams(window.location.search).has("mock");
 const clone = <T,>(value: T): T => structuredClone(value);
+let currentMockSettings = clone(mockSettings);
 
 export const api = {
+  async getSettings(): Promise<SettingsView> {
+    return isMock ? clone(currentMockSettings) : invoke("get_settings");
+  },
+
+  async saveSettings(settings: Settings): Promise<SettingsView> {
+    if (isMock) {
+      currentMockSettings = { ...currentMockSettings, ...clone(settings) };
+      return clone(currentMockSettings);
+    }
+    return invoke("save_settings", { settings });
+  },
+
+  async saveToken(provider: Provider, token: string, sessionOnly: boolean): Promise<SettingsView> {
+    if (isMock) {
+      currentMockSettings = {
+        ...currentMockSettings,
+        provider,
+        has_token: true,
+        token_source: sessionOnly ? "session" : "vault",
+      };
+      return clone(currentMockSettings);
+    }
+    return invoke("save_token", { provider, token, sessionOnly });
+  },
+
+  async clearToken(provider: Provider): Promise<SettingsView> {
+    if (isMock) {
+      currentMockSettings = {
+        ...currentMockSettings,
+        provider,
+        has_token: false,
+        token_source: "none",
+      };
+      return clone(currentMockSettings);
+    }
+    return invoke("clear_token", { provider });
+  },
+
   async listRuns(limit = 50): Promise<Run[]> {
     return isMock ? clone(mockRuns) : invoke("list_runs", { limit });
   },
@@ -31,28 +74,22 @@ export const api = {
     return isMock ? clone(mockDetail) : invoke("get_run_detail", { runId });
   },
 
-  async planSwarm(
-    repo: string,
-    task: string,
-    model: string,
-    timeout = 300,
-  ): Promise<PlanView> {
+  async planSwarm(repo: string, task: string): Promise<PlanView> {
     if (isMock) {
       return { run_id: mockDetail.run.id, plan: clone(mockPlan) };
     }
-    return invoke("plan_swarm", { repo, task, model, timeout });
+    return invoke("plan_swarm", { repo, task });
   },
 
   async startSwarm(
     runId: string,
     plan: Plan,
-    model: string,
     approvalMode: ApprovalMode,
   ): Promise<RunDetail> {
     if (isMock) {
       return clone(mockDetail);
     }
-    return invoke("start_swarm", { runId, plan, model, approvalMode });
+    return invoke("start_swarm", { runId, plan, approvalMode });
   },
 
   async messageWorker(runId: string, workerId: string, content: string): Promise<void> {
@@ -99,22 +136,18 @@ export const api = {
     }
   },
 
-  async integrateVerify(
-    runId: string,
-    model: string,
-    timeout = 600,
-  ): Promise<{ passed: boolean; [key: string]: unknown }> {
+  async integrateVerify(runId: string): Promise<{ passed: boolean; [key: string]: unknown }> {
     if (isMock) {
       return { passed: true, run_id: runId };
     }
-    return invoke("integrate_verify", { runId, model, timeout });
+    return invoke("integrate_verify", { runId });
   },
 
-  async verifyRun(runId: string, timeout = 120): Promise<VerificationRecord> {
+  async verifyRun(runId: string): Promise<VerificationRecord> {
     if (isMock) {
       throw new Error("No integration is available in the preview");
     }
-    return invoke("verify_run", { runId, timeout });
+    return invoke("verify_run", { runId });
   },
 
   async getWorkerEvents(workerId: string, limit = 200): Promise<EventRecord[]> {

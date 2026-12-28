@@ -20,6 +20,8 @@ serde_json.workspace = true
 tauri = "2"
 tokio.workspace = true
 uuid.workspace = true
+zeroize.workspace = true
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
