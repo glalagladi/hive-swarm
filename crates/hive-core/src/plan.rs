@@ -1,0 +1,320 @@
+use std::collections::HashSet;
+use std::path::{Component, Path};
+
+use crate::error::{HiveError, Result};
+use crate::model::{AgentSpec, CommandSpec, Plan};
+
+pub const MAX_WORKERS: usize = 8;
+
+pub fn validate_plan(plan: &Plan) -> Result<()> {
+    if plan.task.trim().is_empty() {
+        return Err(HiveError::InvalidPlan("task is empty".into()));
+    }
+    if plan.workers.is_empty() {
+        return Err(HiveError::InvalidPlan(
+            "at least one worker is required".into(),
+        ));
+    }
+    if plan.workers.len() > MAX_WORKERS {
+        return Err(HiveError::InvalidPlan(format!(
+            "at most {MAX_WORKERS} workers are allowed"
+        )));
+    }
+    if plan.verification_commands.is_empty() {
+        return Err(HiveError::InvalidPlan(
+            "at least one verification command is required".into(),
+        ));
+    }
+
+    let mut names = HashSet::new();
+    let mut owners: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for worker in &plan.workers {
+        validate_name(&worker.name)?;
+        if !names.insert(worker.name.as_str()) {
+            return Err(HiveError::InvalidPlan(format!(
+                "duplicate worker name: {}",
+                worker.name
+            )));
+        }
+        if worker.objective.trim().is_empty() || worker.done_criteria.trim().is_empty() {
+            return Err(HiveError::InvalidPlan(format!(
+                "worker {} needs objective and done criteria",
+                worker.name
+            )));
+        }
+        if worker.ownership.is_empty() {
+            return Err(HiveError::InvalidPlan(format!(
+                "worker {} has no file ownership",
+                worker.name
+            )));
+        }
+        for command in &worker.allowed_commands {
+            validate_command(command)?;
+        }
+        for owned in &worker.ownership {
+            let path = normalize_relative(owned)?;
+            for (other_name, other_path) in &owners {
+                if path.starts_with(other_path) || other_path.starts_with(&path) {
+                    return Err(HiveError::InvalidPlan(format!(
+                        "ownership overlap between {} and {}: {}",
+                        other_name, worker.name, owned
+                    )));
+                }
+            }
+            owners.push((worker.name.clone(), path));
+        }
+    }
+    for command in &plan.verification_commands {
+        validate_command(command)?;
+    }
+    Ok(())
+}
+
+pub fn validate_spec(spec: &AgentSpec) -> Result<()> {
+    validate_name(&spec.name)?;
+    if spec.instructions.trim().is_empty() || spec.initial_prompt.trim().is_empty() {
+        return Err(HiveError::InvalidSpec(
+            "instructions and initial prompt are required".into(),
+        ));
+    }
+    if spec.model.trim().is_empty() {
+        return Err(HiveError::InvalidSpec("model is required".into()));
+    }
+    if !spec.workspace.is_absolute() {
+        return Err(HiveError::InvalidSpec("workspace must be absolute".into()));
+    }
+    if !spec.database_path.is_absolute() {
+        return Err(HiveError::InvalidSpec(
+            "database path must be absolute".into(),
+        ));
+    }
+    if spec.max_command_seconds == 0 || spec.max_command_seconds > 600 {
+        return Err(HiveError::InvalidSpec(
+            "command timeout must be between 1 and 600 seconds".into(),
+        ));
+    }
+    for owned in &spec.ownership {
+        normalize_relative(owned)?;
+    }
+    for command in &spec.allowed_commands {
+        validate_command(command)?;
+    }
+    Ok(())
+}
+
+pub fn normalize_relative(value: &str) -> Result<std::path::PathBuf> {
+    let path = Path::new(value);
+    if value.trim().is_empty() || path.is_absolute() {
+        return Err(HiveError::InvalidPlan(format!(
+            "ownership path must be relative: {value}"
+        )));
+    }
+    let mut normalized = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => {
+                if part == ".git" || part == ".hive" {
+                    return Err(HiveError::InvalidPlan(format!(
+                        "ownership path is reserved: {value}"
+                    )));
+                }
+                normalized.push(part);
+            }
+            Component::CurDir => {}
+            _ => {
+                return Err(HiveError::InvalidPlan(format!(
+                    "ownership path escapes the workspace: {value}"
+                )));
+            }
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        return Err(HiveError::InvalidPlan(format!(
+            "ownership path is empty: {value}"
+        )));
+    }
+    Ok(normalized)
+}
+
+fn validate_name(name: &str) -> Result<()> {
+    let valid = name.len() >= 2
+        && name.len() <= 32
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !valid {
+        return Err(HiveError::InvalidPlan(format!(
+            "invalid worker name: {name}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_command(command: &CommandSpec) -> Result<()> {
+    if command.program.is_empty()
+        || command.program.contains('/')
+        || command.program.contains('\\')
+        || command.program.contains(';')
+        || command.program.contains('&')
+        || command.args.iter().any(|arg| arg.contains('\0'))
+    {
+        return Err(HiveError::InvalidPlan(format!(
+            "unsafe command: {}",
+            command.display()
+        )));
+    }
+    match command.program.as_str() {
+        "cargo" => {
+            let allowed = ["test", "check", "clippy", "fmt", "build"];
+            if command
+                .args
+                .first()
+                .is_none_or(|arg| !allowed.contains(&arg.as_str()))
+            {
+                return Err(HiveError::InvalidPlan(format!(
+                    "cargo subcommand is not allowed: {}",
+                    command.display()
+                )));
+            }
+        }
+        "git" => {
+            let allowed = ["status", "diff", "log", "show"];
+            if command
+                .args
+                .first()
+                .is_none_or(|arg| !allowed.contains(&arg.as_str()))
+            {
+                return Err(HiveError::InvalidPlan(format!(
+                    "git subcommand is not allowed: {}",
+                    command.display()
+                )));
+            }
+        }
+        _ => {
+            return Err(HiveError::InvalidPlan(format!(
+                "program is not allowlisted: {}",
+                command.program
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::WorkerPlan;
+
+    fn command() -> CommandSpec {
+        CommandSpec::new("cargo", vec!["test".into(), "--workspace".into()])
+    }
+
+    fn worker(name: &str, ownership: &str) -> WorkerPlan {
+        WorkerPlan {
+            name: name.into(),
+            role: "implementation".into(),
+            objective: "Implement the assigned crate".into(),
+            ownership: vec![ownership.into()],
+            done_criteria: "Tests pass".into(),
+            allowed_commands: vec![command()],
+        }
+    }
+
+    fn plan() -> Plan {
+        Plan {
+            task: "Build the fixture".into(),
+            workers: vec![
+                worker("model", "crates/task-model"),
+                worker("store", "crates/task-store"),
+            ],
+            verification_commands: vec![command()],
+        }
+    }
+
+    #[test]
+    fn accepts_disjoint_workers() {
+        assert!(validate_plan(&plan()).is_ok());
+    }
+
+    #[test]
+    fn rejects_overlapping_ownership() {
+        let mut value = plan();
+        value.workers[1].ownership = vec!["crates".into()];
+        assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_parent_and_child_overlap() {
+        let mut value = plan();
+        value.workers[0].ownership = vec!["crates/task-model/src".into()];
+        value.workers[1].ownership = vec!["crates/task-model".into()];
+        assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_path_traversal() {
+        let mut value = plan();
+        value.workers[0].ownership = vec!["../outside".into()];
+        assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_absolute_paths() {
+        let mut value = plan();
+        value.workers[0].ownership = vec!["/tmp/outside".into()];
+        assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_names() {
+        let mut value = plan();
+        value.workers[1].name = "model".into();
+        assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_excessive_workers() {
+        let mut value = plan();
+        value.workers = (0..9)
+            .map(|index| worker(&format!("worker-{index}"), &format!("crates/crate-{index}")))
+            .collect();
+        assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_done_criteria() {
+        let mut value = plan();
+        value.workers[0].done_criteria.clear();
+        assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_verification() {
+        let mut value = plan();
+        value.verification_commands.clear();
+        assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_mutating_git_commands() {
+        let mut value = plan();
+        value.verification_commands = vec![CommandSpec::new("git", vec!["push".into()])];
+        assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_unknown_programs() {
+        let mut value = plan();
+        value.verification_commands =
+            vec![CommandSpec::new("bash", vec!["-c".into(), "true".into()])];
+        assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_reserved_ownership() {
+        let mut value = plan();
+        value.workers[0].ownership = vec![".git/config".into()];
+        assert!(validate_plan(&value).is_err());
+    }
+}

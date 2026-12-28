@@ -1,0 +1,11 @@
+[package]
+name = "task-cli"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+task-model.workspace = true
+task-store.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
