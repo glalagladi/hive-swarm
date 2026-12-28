@@ -105,6 +105,20 @@ async def test_command_allowlist_and_arguments_are_enforced(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_command_output_and_paths_are_enforced(tmp_path):
+    context = make_context(tmp_path).model_copy(update={
+        "allowed_commands": [CommandSpec(program="git", args=["diff"])],
+    })
+    for args in [
+        ["--output", str(tmp_path / "outside")],
+        [f"--output={tmp_path / 'outside'}"],
+        ["../outside"],
+    ]:
+        with pytest.raises(agents.ToolError):
+            await run_command("git", args, context)
+
+
+@pytest.mark.asyncio
 async def test_allowlisted_command_runs_without_shell(tmp_path):
     context = make_context(tmp_path)
     subprocess.run(["git", "init", "-b", "main"], cwd=context.workspace, check=True, capture_output=True)

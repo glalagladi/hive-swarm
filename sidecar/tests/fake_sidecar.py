@@ -22,6 +22,36 @@ def finished(outcome, output=None):
     })
 
 
+def invalid_plan():
+    return {
+        "task": "invalid task",
+        "workers": [{
+            "name": "invalid",
+            "role": "implementation",
+            "objective": "Use an unavailable command",
+            "ownership": ["src"],
+            "done_criteria": "Invalid command runs",
+            "allowed_commands": [{"program": "uuidgen", "args": []}],
+        }],
+        "verification_commands": [{"program": "uuidgen", "args": []}],
+    }
+
+
+def valid_plan():
+    return {
+        "task": "repaired task",
+        "workers": [{
+            "name": "worker",
+            "role": "implementation",
+            "objective": "Run the tests",
+            "ownership": ["src"],
+            "done_criteria": "Tests pass",
+            "allowed_commands": [{"program": "cargo", "args": ["test"]}],
+        }],
+        "verification_commands": [{"program": "cargo", "args": ["test", "--workspace"]}],
+    }
+
+
 config = json.loads(sys.stdin.buffer.readline())
 emit({"type": "ready", "session_id": f"fake-{uuid.uuid4()}"})
 event("TurnStarted", turn_id="fake-turn")
@@ -30,11 +60,14 @@ if "exit" in config["initial_prompt"]:
 if "wait" not in config["initial_prompt"]:
     output = None
     if config["role"] == "coordinator":
-        output = {
-            "task": config["initial_prompt"],
-            "workers": [],
-            "verification_commands": [{"program": "cargo", "args": ["test", "--workspace"]}],
-        }
+        if "needs-repair" in config["initial_prompt"] or "always-invalid" in config["initial_prompt"]:
+            output = invalid_plan()
+        else:
+            output = {
+                "task": config["initial_prompt"],
+                "workers": [],
+                "verification_commands": [{"program": "cargo", "args": ["test", "--workspace"]}],
+            }
     finished("Completed", output)
 
 for raw in sys.stdin.buffer:
@@ -58,7 +91,12 @@ for raw in sys.stdin.buffer:
                 "mentions": [target],
             })
         event("EntryCompleted", content=content)
-        finished("Completed", content)
+        output = content
+        if config["role"] == "coordinator" and "needs-repair" in config["initial_prompt"]:
+            output = valid_plan()
+        elif config["role"] == "coordinator" and "always-invalid" in config["initial_prompt"]:
+            output = invalid_plan()
+        finished("Completed", output)
     elif command_type == "interrupt":
         emit({"type": "command_result", "command_id": command_id, "ok": True})
         finished("Interrupted")

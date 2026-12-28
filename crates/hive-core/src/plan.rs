@@ -5,6 +5,7 @@ use crate::error::{HiveError, Result};
 use crate::model::{AgentSpec, CommandSpec, Plan};
 
 pub const MAX_WORKERS: usize = 8;
+pub const COMMAND_ALLOWLIST: &str = "Only use these commands: cargo with test, check, clippy, fmt, or build as the first argument; the exact command cargo --version; the exact command cargo metadata --no-deps --format-version 1; and git with status, diff, log, or show as the first argument. Never use any other program, including uuidgen, bash, sh, python, node, npm, ls, or cat. Do not pass Cargo config or runner options, absolute or parent paths, or file-output options. Use direct program and args objects, and use the file tools instead of shell commands for inspection.";
 
 pub fn validate_plan(plan: &Plan) -> Result<()> {
     if plan.task.trim().is_empty() {
@@ -193,13 +194,36 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_command(command: &CommandSpec) -> Result<()> {
+fn unsafe_command_argument(arg: &str) -> bool {
+    const UNSAFE_ARGUMENTS: &[&str] = &[
+        "--config",
+        "-c",
+        "--runner",
+        "--rustc",
+        "--exec",
+        "--manifest-path",
+        "--target-dir",
+        "-C",
+        "--directory",
+        "--output",
+    ];
+    UNSAFE_ARGUMENTS.contains(&arg)
+        || arg.starts_with("--config=")
+        || arg.starts_with("--output=")
+        || arg.contains('\0')
+        || Path::new(arg).is_absolute()
+        || Path::new(arg)
+            .components()
+            .any(|component| component == Component::ParentDir)
+}
+
+pub(crate) fn validate_command(command: &CommandSpec) -> Result<()> {
     if command.program.is_empty()
         || command.program.contains('/')
         || command.program.contains('\\')
         || command.program.contains(';')
         || command.program.contains('&')
-        || command.args.iter().any(|arg| arg.contains('\0'))
+        || command.args.iter().any(|arg| unsafe_command_argument(arg))
     {
         return Err(HiveError::InvalidPlan(format!(
             "unsafe command: {}",
@@ -444,6 +468,34 @@ mod tests {
         value.verification_commands =
             vec![CommandSpec::new("bash", vec!["-c".into(), "true".into()])];
         assert!(validate_plan(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_unsafe_command_arguments() {
+        for command in [
+            CommandSpec::new(
+                "cargo",
+                vec![
+                    "test".into(),
+                    "--config".into(),
+                    "credential-process=true".into(),
+                ],
+            ),
+            CommandSpec::new(
+                "cargo",
+                vec![
+                    "test".into(),
+                    "--manifest-path".into(),
+                    "/tmp/Cargo.toml".into(),
+                ],
+            ),
+            CommandSpec::new("git", vec!["diff".into(), "../outside".into()]),
+            CommandSpec::new("git", vec!["diff".into(), "--output=/tmp/outside".into()]),
+        ] {
+            let mut value = plan();
+            value.verification_commands = vec![command];
+            assert!(normalize_plan(&value).is_err());
+        }
     }
 
     #[test]
