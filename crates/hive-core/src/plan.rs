@@ -208,11 +208,13 @@ fn validate_command(command: &CommandSpec) -> Result<()> {
     }
     match command.program.as_str() {
         "cargo" => {
+            let is_version = command.args.len() == 1 && command.args[0] == "--version";
             let allowed = ["test", "check", "clippy", "fmt", "build"];
-            if command
-                .args
-                .first()
-                .is_none_or(|arg| !allowed.contains(&arg.as_str()))
+            if !is_version
+                && command
+                    .args
+                    .first()
+                    .is_none_or(|arg| !allowed.contains(&arg.as_str()))
             {
                 return Err(HiveError::InvalidPlan(format!(
                     "cargo subcommand is not allowed: {}",
@@ -277,6 +279,38 @@ mod tests {
     #[test]
     fn accepts_disjoint_workers() {
         assert!(validate_plan(&plan()).is_ok());
+    }
+
+    #[test]
+    fn accepts_cargo_version() {
+        let mut value = plan();
+        value.workers[0].allowed_commands =
+            vec![CommandSpec::new("cargo", vec!["--version".into()])];
+        value.verification_commands = vec![CommandSpec::new(
+            "bash",
+            vec!["-c".into(), "cargo --version".into()],
+        )];
+
+        let normalized = normalize_plan(&value).unwrap();
+
+        assert_eq!(
+            normalized.workers[0].allowed_commands[0],
+            CommandSpec::new("cargo", vec!["--version".into()])
+        );
+        assert_eq!(
+            normalized.verification_commands[0],
+            CommandSpec::new("cargo", vec!["--version".into()])
+        );
+    }
+
+    #[test]
+    fn rejects_cargo_version_with_additional_arguments() {
+        let mut value = plan();
+        value.verification_commands = vec![CommandSpec::new(
+            "cargo",
+            vec!["--version".into(), "--verbose".into()],
+        )];
+        assert!(normalize_plan(&value).is_err());
     }
 
     #[test]
