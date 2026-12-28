@@ -9,10 +9,14 @@ use hive_core::operations::{
 };
 use hive_core::plan::validate_plan;
 use hive_core::{
-    ApprovalMode, EventRecord, Plan, Run, SidecarConfig, Storage, Supervisor, VerificationRecord,
+    ApprovalMode, EventRecord, Plan, Provider, Run, RuntimeOptions, SidecarConfig, Storage,
+    Supervisor, VerificationRecord,
 };
 use serde::Serialize;
+
+mod settings;
 use serde_json::json;
+use settings::{Settings, SettingsStore, SettingsView};
 use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
@@ -20,6 +24,7 @@ struct AppState {
     storage: Storage,
     database: PathBuf,
     sidecar: SidecarConfig,
+    settings: SettingsStore,
     supervisors: Mutex<HashMap<Uuid, Supervisor>>,
 }
 
@@ -60,11 +65,13 @@ pub fn run() {
         .setup(|app| {
             let database = app.path().app_data_dir()?.join("hive.db");
             let storage = Storage::open(&database)?;
-            let sidecar = SidecarConfig::uv(&sidecar_directory()?);
+            let sidecar = SidecarConfig::installed(&sidecar_directory()?);
+            let settings = SettingsStore::new(storage.clone());
             app.manage(AppState {
                 storage,
                 database,
                 sidecar,
+                settings,
                 supervisors: Mutex::new(HashMap::new()),
             });
             Ok(())
@@ -72,6 +79,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_runs,
             get_run_detail,
+            get_settings,
+            save_settings,
+            save_token,
+            clear_token,
             plan_swarm,
             start_swarm,
             message_worker,
@@ -102,20 +113,63 @@ async fn get_run_detail(state: State<'_, AppState>, run_id: Uuid) -> Result<RunD
 }
 
 #[tauri::command]
+async fn get_settings(state: State<'_, AppState>) -> Result<SettingsView, String> {
+    let store = state.settings.clone();
+    run_blocking(move || store.view()).await
+}
+
+#[tauri::command]
+async fn save_settings(
+    state: State<'_, AppState>,
+    settings: Settings,
+) -> Result<SettingsView, String> {
+    let store = state.settings.clone();
+    run_blocking(move || {
+        store.save(settings)?;
+        store.view()
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_token(
+    state: State<'_, AppState>,
+    provider: Provider,
+    token: String,
+    session_only: bool,
+) -> Result<SettingsView, String> {
+    let store = state.settings.clone();
+    run_blocking(move || store.save_token(provider, token, session_only)).await
+}
+
+#[tauri::command]
+async fn clear_token(
+    state: State<'_, AppState>,
+    provider: Provider,
+) -> Result<SettingsView, String> {
+    let store = state.settings.clone();
+    run_blocking(move || store.clear_token(provider)).await
+}
+
+#[tauri::command]
 async fn plan_swarm(
     app: AppHandle,
     state: State<'_, AppState>,
     repo: String,
     task: String,
-    model: String,
-    timeout: Option<u64>,
 ) -> Result<PlanView, String> {
     let repo = std::fs::canonicalize(repo).map_err(display)?;
+    let store = state.settings.clone();
+    let (settings, runtime) = run_blocking(move || store.runtime()).await?;
+    let model = runtime.model().to_string();
+    let mut settings = settings;
+    settings.repository = repo.to_string_lossy().into_owned();
+    let settings = state.settings.save(settings)?;
     let run = state
         .storage
         .create_run(&task, &repo, None)
         .map_err(display)?;
-    let supervisor = register_supervisor(&app, &state, run.id)?;
+    let supervisor = register_supervisor(&app, &state, run.id, runtime)?;
     let plan = coordinate(
         &supervisor,
         &state.storage,
@@ -124,7 +178,7 @@ async fn plan_swarm(
             database: state.database.clone(),
             model,
             task,
-            timeout: Duration::from_secs(timeout.unwrap_or(300)),
+            timeout: Duration::from_secs(settings.plan_timeout),
             close_after: false,
         },
     )
@@ -141,13 +195,13 @@ async fn start_swarm(
     state: State<'_, AppState>,
     run_id: Uuid,
     plan: Plan,
-    model: String,
     approval_mode: ApprovalMode,
 ) -> Result<RunDetail, String> {
     validate_plan(&plan).map_err(display)?;
     let run = state.storage.get_run(run_id).map_err(display)?;
     state.storage.set_run_plan(run_id, &plan).map_err(display)?;
     let supervisor = get_supervisor(&state, run_id)?;
+    let model = supervisor.model().to_string();
     supervisor
         .spawn_plan_workers(
             &run,
@@ -226,16 +280,16 @@ async fn answer_worker(
 async fn integrate_verify(
     state: State<'_, AppState>,
     run_id: Uuid,
-    model: String,
-    timeout: Option<u64>,
 ) -> Result<serde_json::Value, String> {
     let supervisor = get_supervisor(&state, run_id)?;
+    let model = supervisor.model().to_string();
+    let settings = state.settings.load()?;
     integrate_and_verify(
         &supervisor,
         &state.storage,
         run_id,
         &model,
-        Duration::from_secs(timeout.unwrap_or(600)),
+        Duration::from_secs(settings.verification_timeout),
     )
     .await
     .map_err(display)
@@ -245,12 +299,12 @@ async fn integrate_verify(
 async fn verify_run(
     state: State<'_, AppState>,
     run_id: Uuid,
-    timeout: Option<u64>,
 ) -> Result<VerificationRecord, String> {
+    let settings = state.settings.load()?;
     verify_run_operation(
         &state.storage,
         run_id,
-        Duration::from_secs(timeout.unwrap_or(120)),
+        Duration::from_secs(settings.verification_timeout),
     )
     .await
     .map_err(display)
@@ -277,11 +331,13 @@ fn register_supervisor(
     app: &AppHandle,
     state: &AppState,
     run_id: Uuid,
+    runtime: RuntimeOptions,
 ) -> Result<Supervisor, String> {
-    let supervisor = Supervisor::new(
+    let supervisor = Supervisor::with_runtime(
         state.storage.clone(),
         state.database.clone(),
         state.sidecar.clone(),
+        runtime,
     );
     state
         .supervisors
@@ -322,6 +378,17 @@ fn get_supervisor(state: &AppState, run_id: Uuid) -> Result<Supervisor, String> 
         .ok_or_else(|| {
             "this run has no active local runtime; its saved history is still available".into()
         })
+}
+
+async fn run_blocking<T>(
+    task: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(display)?
 }
 
 fn display(error: impl std::fmt::Display) -> String {

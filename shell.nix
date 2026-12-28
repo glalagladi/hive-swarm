@@ -20,5 +20,6 @@ pkgs.mkShell {
     librsvg
     xdo
     openssl
+    dbus
   ];
 }

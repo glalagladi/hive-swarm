@@ -5,8 +5,8 @@ use clap::{Parser, Subcommand};
 use hive_core::git::verify_commands;
 use hive_core::plan::{validate_plan, validate_spec};
 use hive_core::{
-    AgentRole, AgentSpec, ApprovalMode, CommandSpec, HiveError, Plan, Result, Run, SidecarConfig,
-    Storage, Supervisor, VerificationRecord, WorkerStatus,
+    AgentRole, AgentSpec, ApprovalMode, CommandSpec, HiveError, Plan, Provider, Result, Run,
+    SidecarConfig, Storage, Supervisor, VerificationRecord, WorkerStatus,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -101,7 +101,7 @@ impl Context {
         let supervisor = Supervisor::new(
             storage.clone(),
             database.clone(),
-            SidecarConfig::uv(&sidecar),
+            SidecarConfig::installed(&sidecar),
         );
         Ok(Self {
             repo,
@@ -179,6 +179,8 @@ async fn coordinate(context: &Context, task: &str, timeout: Duration) -> Result<
         name: "coordinator".into(),
         role: AgentRole::Coordinator,
         model: context.model.clone(),
+        provider: Provider::Mistral,
+        base_url: None,
         instructions: "You are the Hive Swarm coordinator. Inspect the repository and return only a structured plan. Divide work into at most eight named workers with disjoint relative ownership paths. Every worker needs a focused objective, measurable done criteria, and only the allowlisted commands it needs. Use lowercase names with hyphens. Never assign .git, .hive, absolute paths, or parent paths. Include at least one deterministic verification command. Prefer independent crates, packages, or files. Do not edit files.".into(),
         initial_prompt: format!(
             "Repository task:\n{}\n\nInspect SPEC.md, Cargo.toml files, and source tests when present. Assign independent workers and package-scoped Cargo test commands where possible. The final verification must run cargo test --workspace for Rust fixtures.",
@@ -268,6 +270,8 @@ async fn smoke_run(context: &Context, run: &Run, plan: &Plan, timeout: Duration)
         name: "verifier".into(),
         role: AgentRole::Verifier,
         model: context.model.clone(),
+        provider: Provider::Mistral,
+        base_url: None,
         instructions: "You are the independent Hive Swarm verifier. Review the integrated changes and run every allowlisted verification command. Do not edit files, weaken tests, or skip failures. Set passed to true only when direct command evidence shows every check passed and the implementation satisfies the task. Report exact failures otherwise.".into(),
         initial_prompt: format!(
             "Task: {}\nReview the integrated workspace and shared board. Run these commands:\n{}\nAlso inspect git diff and git status. Return the structured verification report.",
@@ -395,6 +399,8 @@ fn lifecycle_spec(context: &Context, run_id: Uuid, name: &str, prompt: &str) -> 
         name: name.into(),
         role: AgentRole::Worker,
         model: context.model.clone(),
+        provider: Provider::Mistral,
+        base_url: None,
         instructions: "Follow the user's exact instruction and keep the response short.".into(),
         initial_prompt: prompt.into(),
         workspace: context.repo.clone(),

@@ -3,7 +3,7 @@ import struct
 import zlib
 from pathlib import Path
 
-SCALE = 2
+SCALE = 4
 SIZE = 256
 
 
@@ -19,16 +19,6 @@ def inside_polygon(x, y, points):
                 inside = not inside
         previous = current
     return inside
-
-
-def hexagon(cx, cy, radius):
-    return [
-        (
-            cx + radius * math.cos(math.radians(30 + index * 60)),
-            cy + radius * math.sin(math.radians(30 + index * 60)),
-        )
-        for index in range(6)
-    ]
 
 
 def ellipse(x, y, cx, cy, rx, ry, angle=0):
@@ -50,11 +40,21 @@ def segment_distance(x, y, x1, y1, x2, y2):
     return math.hypot(x - (x1 + position * dx), y - (y1 + position * dy))
 
 
+def path_distance(x, y, points):
+    return min(
+        segment_distance(x, y, *start, *end)
+        for start, end in zip(points, points[1:])
+    )
+
+
 def render(size):
-    scale = size / SIZE
-    outer = hexagon(128 * scale, 128 * scale, 102 * scale)
-    inner = hexagon(128 * scale, 128 * scale, 93 * scale)
+    scale = size / 64
     pixels = bytearray([244, 240, 230] * size * size)
+    head = [(17, 17), (25, 13), (32, 16), (40, 13), (48, 20), (50, 32), (46, 39), (48, 48), (40, 50), (36, 58), (28, 54), (20, 58), (17, 50), (10, 47), (13, 38), (9, 31), (14, 25)]
+    outline = [(32 + (x - 32) * 1.09, 35 + (y - 35) * 1.09) for x, y in head]
+    left_horn = [(23, 18), (15, 15), (10, 10), (12, 5)]
+    right_horn = [(41, 18), (49, 11), (55, 12), (58, 16)]
+    fringe = [[(20, 18), (22, 36)], [(29, 17), (28, 39)], [(38, 17), (36, 37)], [(45, 22), (41, 38)]]
 
     def paint(x, y, color):
         offset = (y * size + x) * 3
@@ -62,37 +62,32 @@ def render(size):
 
     for y in range(size):
         for x in range(size):
-            px = x + 0.5
-            py = y + 0.5
-            if inside_polygon(px, py, outer):
-                paint(x, y, (45, 42, 38))
-            if inside_polygon(px, py, inner):
-                paint(x, y, (242, 193, 78))
-            if ellipse(px, py, 112 * scale, 83 * scale, 30 * scale, 17 * scale, 28) or ellipse(
-                px, py, 154 * scale, 80 * scale, 27 * scale, 16 * scale, -24
-            ):
-                paint(x, y, (255, 252, 244))
-            if ellipse(px, py, 132 * scale, 139 * scale, 49 * scale, 35 * scale):
-                paint(x, y, (45, 42, 38))
-            if ellipse(px, py, 132 * scale, 139 * scale, 44 * scale, 30 * scale):
-                paint(x, y, (242, 193, 78))
-                if 116 * scale <= px <= 124 * scale or 140 * scale <= px <= 148 * scale:
-                    paint(x, y, (45, 42, 38))
-            if ellipse(px, py, 88 * scale, 131 * scale, 25 * scale, 25 * scale):
-                paint(x, y, (45, 42, 38))
-            if ellipse(px, py, 80 * scale, 123 * scale, 5 * scale, 5 * scale):
-                paint(x, y, (255, 252, 244))
-            if ellipse(px, py, 79 * scale, 123 * scale, 2 * scale, 2 * scale):
-                paint(x, y, (45, 42, 38))
-            if segment_distance(px, py, 78 * scale, 110 * scale, 66 * scale, 88 * scale) < 2.5 * scale or segment_distance(
-                px, py, 66 * scale, 88 * scale, 56 * scale, 92 * scale
-            ) < 2.5 * scale:
-                paint(x, y, (45, 42, 38))
-            if ellipse(px, py, 54 * scale, 92 * scale, 5 * scale, 5 * scale):
-                paint(x, y, (45, 42, 38))
-            mouth_y = 142 * scale - 0.08 * (px - 84 * scale) ** 2 / scale
-            if 76 * scale <= px <= 92 * scale and abs(py - mouth_y) < 1.8 * scale:
-                paint(x, y, (242, 193, 78))
+            px = (x + 0.5) / scale
+            py = (y + 0.5) / scale
+            if ellipse(px, py, 14, 28, 6, 3, 25) or ellipse(px, py, 50, 28, 6, 3, -25):
+                paint(x, y, (155, 106, 69))
+            if path_distance(px, py, left_horn) < 2.8 or path_distance(px, py, right_horn) < 2.8:
+                paint(x, y, (73, 54, 42))
+            if path_distance(px, py, left_horn) < 2.1 or path_distance(px, py, right_horn) < 2.1:
+                paint(x, y, (232, 220, 196))
+            if inside_polygon(px, py, outline):
+                paint(x, y, (73, 54, 42))
+            if inside_polygon(px, py, head):
+                paint(x, y, (128, 84, 58))
+            if any(path_distance(px, py, line) < 1.1 for line in fringe):
+                paint(x, y, (189, 139, 95))
+            if ellipse(px, py, 29, 46, 15, 10):
+                paint(x, y, (217, 185, 140))
+            if ellipse(px, py, 24, 43, 7, 5):
+                paint(x, y, (91, 70, 56))
+            if ellipse(px, py, 22, 42, 0.8, 0.8) or ellipse(px, py, 26, 42, 0.8, 0.8):
+                paint(x, y, (217, 185, 140))
+            if ellipse(px, py, 39, 36, 2.5, 2.5):
+                paint(x, y, (73, 54, 42))
+            if ellipse(px, py, 39.7, 35.3, 0.8, 0.8):
+                paint(x, y, (255, 250, 240))
+            if path_distance(px, py, [(23, 50), (29, 52), (35, 49)]) < 0.7:
+                paint(x, y, (73, 54, 42))
     return pixels
 
 

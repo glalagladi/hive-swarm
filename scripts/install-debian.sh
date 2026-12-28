@@ -24,7 +24,7 @@ if [[ "${HIVE_SKIP_SYSTEM_DEPS:-0}" != "1" ]]; then
         pkg-config build-essential libglib2.0-dev libgtk-3-dev \
         libwebkit2gtk-4.1-dev libsoup-3.0-dev \
         libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev \
-        librsvg2-dev libxdo-dev libssl-dev
+        librsvg2-dev libxdo-dev libssl-dev libdbus-1-dev
 
     export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
     rust_version=0

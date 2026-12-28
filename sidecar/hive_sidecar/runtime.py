@@ -9,6 +9,8 @@ from typing import Any
 from uuid import UUID
 
 from mistralai import agents
+from mistralai.vibe.harness.runtime.completion.providers.ollama import OllamaCompletionConfig
+from mistralai.vibe.harness.runtime.completion.providers.openai import OpenAICompletionConfig
 from pydantic import BaseModel
 
 from .config import SidecarConfig
@@ -34,12 +36,32 @@ def _serialize(value: Any) -> Any:
     return str(value)
 
 
+def _redact(value: str) -> str:
+    for name in ("MISTRAL_API_KEY", "OPENAI_API_KEY", "HIVE_LLAMA_CPP_API_KEY"):
+        key = os.environ.get(name)
+        if key:
+            value = value.replace(key, "[redacted]")
+    return value
+
+
 def _safe_error(error: BaseException) -> str:
     message = str(error) or type(error).__name__
-    key = os.environ.get("MISTRAL_API_KEY")
-    if key:
-        message = message.replace(key, "[redacted]")
-    return message[:2000]
+    return _redact(message)[:2000]
+
+
+def _completion_config(config: SidecarConfig) -> Any:
+    if config.provider == "mistral":
+        return None
+    if config.provider == "ollama":
+        return OllamaCompletionConfig(
+            model=config.model,
+            base_url=config.base_url or "http://127.0.0.1:11434",
+        )
+    return OpenAICompletionConfig(
+        model=config.model,
+        base_url=config.base_url or "http://127.0.0.1:8080/v1",
+        api_key_env_var="HIVE_LLAMA_CPP_API_KEY",
+    )
 
 
 class SidecarRuntime:
@@ -56,9 +78,7 @@ class SidecarRuntime:
 
     def emit(self, value: dict) -> None:
         encoded = json.dumps(_serialize(value), separators=(",", ":"), default=str)
-        key = os.environ.get("MISTRAL_API_KEY")
-        if key:
-            encoded = encoded.replace(key, "[redacted]")
+        encoded = _redact(encoded)
         with self.write_lock:
             try:
                 sys.stdout.write(encoded + "\n")
@@ -104,6 +124,9 @@ class SidecarRuntime:
             options["output_type"] = CoordinatorPlan
         elif self.config.role == "verifier":
             options["output_type"] = VerificationReport
+        completion = _completion_config(self.config)
+        if completion is not None:
+            options["completion"] = completion
         agent = agents.Agent(**options)
         self.session = await agent.start_session(
             session_inputs={WorkerContext.input_id: context}

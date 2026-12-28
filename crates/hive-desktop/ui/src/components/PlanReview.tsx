@@ -7,7 +7,6 @@ interface PlanReviewProps {
   model: string;
   approvalMode: ApprovalMode;
   busy: boolean;
-  onModelChange: (value: string) => void;
   onApprovalModeChange: (value: ApprovalMode) => void;
   onStart: () => void;
   onReject: () => void;
@@ -18,7 +17,6 @@ export function PlanReview({
   model,
   approvalMode,
   busy,
-  onModelChange,
   onApprovalModeChange,
   onStart,
   onReject,
@@ -63,10 +61,10 @@ export function PlanReview({
       </section>
       <footer className="plan-actions surface">
         <div className="plan-settings">
-          <label className="field compact">
+          <div className="field compact composer-model">
             <span>Model</span>
-            <input value={model} onChange={(event) => onModelChange(event.target.value)} />
-          </label>
+            <p><code>{model}</code></p>
+          </div>
           <label className="field compact">
             <span>Tool approvals</span>
             <select

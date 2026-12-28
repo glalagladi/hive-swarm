@@ -9,4 +9,4 @@ pub mod supervisor;
 pub use error::{HiveError, Result};
 pub use model::*;
 pub use storage::Storage;
-pub use supervisor::{SidecarConfig, Supervisor, SupervisorEvent};
+pub use supervisor::{RuntimeOptions, SidecarConfig, Supervisor, SupervisorEvent};

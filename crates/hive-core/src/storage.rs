@@ -75,6 +75,10 @@ impl Storage {
                      passed INTEGER NOT NULL,
                      created_at INTEGER NOT NULL
                  );
+                 CREATE TABLE IF NOT EXISTS app_settings (
+                     key TEXT PRIMARY KEY,
+                     value TEXT NOT NULL
+                 );
                  CREATE INDEX IF NOT EXISTS events_worker_id_id ON events(worker_id, id);
                  CREATE INDEX IF NOT EXISTS board_posts_run_id_id ON board_posts(run_id, created_at);
                  CREATE INDEX IF NOT EXISTS verifications_run_id_id ON verifications(run_id, created_at);",
@@ -92,6 +96,28 @@ impl Storage {
 
     pub fn in_memory() -> Result<Self> {
         Self::open(Path::new(":memory:"))
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        self.lock()?
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = ?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage_error)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.lock()?
+            .execute(
+                "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+            .map_err(storage_error)?;
+        Ok(())
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
@@ -565,7 +591,7 @@ fn storage_error(error: rusqlite::Error) -> HiveError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ApprovalMode, CommandSpec};
+    use crate::model::{ApprovalMode, CommandSpec, Provider};
 
     fn spec(run_id: Uuid, name: &str, database_path: &Path) -> AgentSpec {
         AgentSpec {
@@ -573,6 +599,8 @@ mod tests {
             name: name.into(),
             role: AgentRole::Worker,
             model: "mistral-large-latest".into(),
+            provider: Provider::Mistral,
+            base_url: None,
             instructions: "Work only on the assignment".into(),
             initial_prompt: "Implement the assignment".into(),
             workspace: PathBuf::from("/tmp/workspace"),

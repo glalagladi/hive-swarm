@@ -44,7 +44,9 @@ uv sync --project "$install_root/sidecar" --no-dev
 launcher="$install_root/bin/hive-swarm"
 if [[ -n "${IN_NIX_SHELL:-}" || -n "${NIX_SHELL:-}" || "${HIVE_NIX:-0}" == "1" ]]; then
     install -m 0644 "$source_dir/shell.nix" "$install_root/shell.nix"
-    install -m 0755 "$source_dir/scripts/nix-run.sh" "$install_root/bin/hive-swarm-nix"
+    HIVE_RUNTIME_LAUNCHER="$install_root/bin/hive-swarm-nix" \
+        HIVE_BINARY="$install_root/bin/hive-swarm" \
+        "$source_dir/scripts/nix-capture-runtime.sh"
     launcher="$install_root/bin/hive-swarm-nix"
 fi
 
@@ -63,4 +65,4 @@ printf 'Run: %s\n' "$link"
 if [[ ":$PATH:" != *":$bin_dir:"* ]]; then
     printf 'Add %s to your PATH.\n' "$bin_dir"
 fi
-printf 'Set MISTRAL_API_KEY in your environment before planning a swarm.\n'
+printf 'Configure Mistral or a local provider in Settings before planning a swarm.\n'

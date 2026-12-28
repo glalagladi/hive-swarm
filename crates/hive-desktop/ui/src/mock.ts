@@ -4,7 +4,25 @@ import type {
   Plan,
   Run,
   RunDetail,
+  SettingsView,
 } from "./types";
+
+export const mockSettings: SettingsView = {
+  provider: "ollama",
+  model: "qwen2.5-coder:7b",
+  base_url: "http://127.0.0.1:11434",
+  plan_timeout: 300,
+  verification_timeout: 600,
+  command_timeout: 120,
+  approval_mode: "ask",
+  theme: "highland",
+  dark_mode: false,
+  repository: "/work/task-tracker",
+  has_token: false,
+  token_source: "none",
+  vault_available: true,
+  vault_error: null,
+};
 
 export const mockPlan: Plan = {
   task: "Implement the local Rust task tracker according to SPEC.md",
