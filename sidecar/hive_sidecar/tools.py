@@ -212,6 +212,7 @@ def _validate_command(context: WorkerContext, program: str, args: list[str]) -> 
 
 
 def _command_environment(context: WorkerContext) -> dict[str, str]:
+    source_home = os.environ.get("HOME")
     home = context.database_path.parent / "home" / context.worker_name
     home.mkdir(parents=True, exist_ok=True)
     environment = {
@@ -221,9 +222,17 @@ def _command_environment(context: WorkerContext) -> dict[str, str]:
         "GIT_CONFIG_NOSYSTEM": "1",
         "CARGO_TERM_COLOR": "never",
     }
-    for name in ["CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "TMPDIR"]:
+    for name in ["RUSTUP_TOOLCHAIN", "TMPDIR"]:
         if name in os.environ:
             environment[name] = os.environ[name]
+    for name, directory in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")]:
+        value = os.environ.get(name)
+        if value is None and source_home is not None:
+            candidate = Path(source_home) / directory
+            if candidate.is_dir():
+                value = str(candidate)
+        if value is not None:
+            environment[name] = value
     return environment
 
 

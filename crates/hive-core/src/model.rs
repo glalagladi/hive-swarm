@@ -107,6 +107,7 @@ pub struct Run {
     pub plan_json: Option<String>,
     pub integration_workspace: Option<PathBuf>,
     pub created_at: DateTime<Utc>,
+    pub base_commit: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

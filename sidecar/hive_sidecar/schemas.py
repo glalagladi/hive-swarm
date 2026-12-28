@@ -20,5 +20,5 @@ class CoordinatorPlan(BaseModel):
 
 class VerificationReport(BaseModel):
     passed: bool
-    summary: str
-    failures: list[str] = Field(default_factory=list)
+    summary: str = Field(max_length=500)
+    failures: list[str] = Field(default_factory=list, max_length=10)

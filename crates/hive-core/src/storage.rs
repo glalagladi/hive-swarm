@@ -80,6 +80,11 @@ impl Storage {
                  CREATE INDEX IF NOT EXISTS verifications_run_id_id ON verifications(run_id, created_at);",
             )
             .map_err(storage_error)?;
+        match connection.execute("ALTER TABLE runs ADD COLUMN base_commit TEXT", []) {
+            Ok(_) => {}
+            Err(error) if error.to_string().contains("duplicate column name") => {}
+            Err(error) => return Err(storage_error(error)),
+        }
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
         })
@@ -104,18 +109,20 @@ impl Storage {
             plan_json: plan.map(serde_json::to_string).transpose()?,
             integration_workspace: None,
             created_at: Utc::now(),
+            base_commit: repository_head(repository),
         };
         self.lock()?
             .execute(
-                "INSERT INTO runs (id, task, repository, status, plan_json, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO runs (id, task, repository, status, plan_json, created_at, base_commit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     run.id.to_string(),
                     run.task,
                     path_string(&run.repository),
                     run.status,
                     run.plan_json,
-                    run.created_at.timestamp_millis()
+                    run.created_at.timestamp_millis(),
+                    run.base_commit
                 ],
             )
             .map_err(storage_error)?;
@@ -134,11 +141,32 @@ impl Storage {
             .ok_or(HiveError::RunNotFound(id.to_string()))
     }
 
+    pub fn list_runs(&self, limit: usize) -> Result<Vec<Run>> {
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare("SELECT * FROM runs ORDER BY created_at DESC LIMIT ?1")
+            .map_err(storage_error)?;
+        let rows = statement
+            .query_map([limit as i64], map_run)
+            .map_err(storage_error)?;
+        collect_rows(rows)
+    }
+
     pub fn update_run_status(&self, id: Uuid, status: &str) -> Result<()> {
         self.lock()?
             .execute(
                 "UPDATE runs SET status = ?2 WHERE id = ?1",
                 params![id.to_string(), status],
+            )
+            .map_err(storage_error)?;
+        Ok(())
+    }
+
+    pub fn set_run_plan(&self, id: Uuid, plan: &Plan) -> Result<()> {
+        self.lock()?
+            .execute(
+                "UPDATE runs SET plan_json = ?2 WHERE id = ?1",
+                params![id.to_string(), serde_json::to_string(plan)?],
             )
             .map_err(storage_error)?;
         Ok(())
@@ -409,6 +437,7 @@ fn map_run(row: &Row<'_>) -> rusqlite::Result<Run> {
         plan_json: row.get(4)?,
         integration_workspace: row.get::<_, Option<String>>(5)?.map(PathBuf::from),
         created_at: parse_time(row.get(6)?),
+        base_commit: row.get(7)?,
     })
 }
 
@@ -462,6 +491,19 @@ fn map_board_post(row: &Row<'_>) -> rusqlite::Result<BoardPost> {
         mentions: serde_json::from_str(&mentions).unwrap_or_default(),
         created_at: parse_time(row.get(6)?),
     })
+}
+
+fn repository_head(repository: &Path) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repository)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 fn parse_uuid(value: String) -> Uuid {

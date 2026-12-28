@@ -7,11 +7,16 @@ from pathlib import Path
 
 import pytest
 from mistralai import agents
+from mistralai.vibe_agents.sdk.client.approval_requests import ApprovalRequest, ApprovalTool
+from mistralai.vibe_agents.sdk.client.events import CallbackOpened
+from mistralai.vibe_agents.sdk.client.records import OpenApproval
 
 from hive_sidecar.config import CommandSpec, SidecarConfig
 from hive_sidecar.runtime import _safe_error, _serialize
+from hive_sidecar.schemas import VerificationReport
 from hive_sidecar.tools import (
     WorkerContext,
+    _command_environment,
     edit_file,
     list_files,
     post_board,
@@ -69,6 +74,24 @@ def test_symlink_escape_is_denied(tmp_path):
     (context.workspace / "src" / "link").symlink_to(outside, target_is_directory=True)
     with pytest.raises(agents.ToolError):
         write_file("src/link/escape.txt", "no", context)
+
+
+def test_command_environment_preserves_rust_tools_without_credentials(tmp_path, monkeypatch):
+    source_home = tmp_path / "source-home"
+    (source_home / ".cargo").mkdir(parents=True)
+    (source_home / ".rustup").mkdir()
+    monkeypatch.setenv("HOME", str(source_home))
+    monkeypatch.delenv("CARGO_HOME", raising=False)
+    monkeypatch.delenv("RUSTUP_HOME", raising=False)
+    monkeypatch.setenv("MISTRAL_API_KEY", "secret-test-value")
+    context = make_context(tmp_path)
+
+    environment = _command_environment(context)
+
+    assert environment["CARGO_HOME"] == str(source_home / ".cargo")
+    assert environment["RUSTUP_HOME"] == str(source_home / ".rustup")
+    assert environment["HOME"] != str(source_home)
+    assert "MISTRAL_API_KEY" not in environment
 
 
 @pytest.mark.asyncio
@@ -166,6 +189,46 @@ def test_dataclass_serialization_preserves_fields():
         "text": "done",
         "output": {"passed": True},
     }
+
+
+def test_approval_serialization_supports_python_tools():
+    tool = ApprovalTool(
+        id="client.hive_list_files",
+        name="client.hive_list_files",
+        kind="client",
+        definition=list_files,
+    )
+    request = ApprovalRequest(
+        tool=tool,
+        title="Allow list files?",
+        input={"path": "."},
+    )
+    callback = OpenApproval(
+        id="callback-one",
+        session_id="session-one",
+        turn_id="turn-one",
+        kind="approval",
+        title="Allow list files?",
+        request=request,
+    )
+    event = CallbackOpened(
+        id="event-one",
+        session_id="session-one",
+        turn_id="turn-one",
+        callback=callback,
+    )
+
+    serialized = _serialize(event)
+
+    assert serialized["callback"]["request"]["input"] == {"path": "."}
+    assert "hive_list_files" in serialized["callback"]["request"]["tool"]["definition"]
+
+
+def test_verification_report_is_bounded():
+    with pytest.raises(ValueError):
+        VerificationReport(passed=True, summary="x" * 501)
+    with pytest.raises(ValueError):
+        VerificationReport(passed=False, summary="failed", failures=["failure"] * 11)
 
 
 def test_error_redaction_removes_api_key(monkeypatch):

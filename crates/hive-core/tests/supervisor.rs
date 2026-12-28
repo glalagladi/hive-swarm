@@ -147,7 +147,34 @@ async fn messages_and_interrupts_worker() {
 }
 
 #[tokio::test]
-async fn routes_board_mentions_to_named_worker() {
+async fn routes_board_mentions_to_active_worker() {
+    let fixture = Fixture::new();
+    let first = fixture.spawn("first", "finish").await;
+    let second = fixture.spawn("second", "wait").await;
+    fixture
+        .supervisor
+        .wait_for_terminal(first.id, Duration::from_secs(5))
+        .await
+        .unwrap();
+    fixture.wait_for_session(second.id).await;
+    fixture
+        .supervisor
+        .message(first.id, "publish:second:hello from first")
+        .await
+        .unwrap();
+    fixture.wait_for_event(second.id, "hello from first").await;
+    let events = fixture.storage.list_events(second.id, 100).unwrap();
+    assert!(events.iter().any(|event| {
+        event.kind == "agent_event"
+            && serde_json::to_string(&event.payload)
+                .unwrap()
+                .contains("hello from first")
+    }));
+    fixture.supervisor.close_all().await.unwrap();
+}
+
+#[tokio::test]
+async fn records_board_mentions_without_waking_idle_worker() {
     let fixture = Fixture::new();
     let first = fixture.spawn("first", "finish").await;
     let second = fixture.spawn("second", "finish").await;
@@ -174,6 +201,18 @@ async fn routes_board_mentions_to_named_worker() {
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].content, "hello from first");
     assert_eq!(posts[0].mentions, vec!["second"]);
+    let events = fixture.storage.list_events(second.id, 100).unwrap();
+    assert!(events.iter().any(|event| event.kind == "board_mention"));
+    assert!(!events.iter().any(|event| {
+        event.kind == "agent_event"
+            && serde_json::to_string(&event.payload)
+                .unwrap()
+                .contains("hello from first")
+    }));
+    assert_eq!(
+        fixture.storage.get_worker(second.id).unwrap().status,
+        WorkerStatus::Idle
+    );
     fixture.supervisor.close_all().await.unwrap();
 }
 

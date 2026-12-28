@@ -252,8 +252,22 @@ async fn run_process(
         .env("HOME", workspace)
         .env("LANG", "C.UTF-8")
         .env("GIT_CONFIG_NOSYSTEM", "1");
-    for name in ["CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "TMPDIR"] {
+    for name in ["RUSTUP_TOOLCHAIN", "TMPDIR"] {
         if let Ok(value) = std::env::var(name) {
+            command.env(name, value);
+        }
+    }
+    let source_home = std::env::var("HOME").ok();
+    for (name, directory) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+        let value = std::env::var(name).ok().or_else(|| {
+            source_home.as_ref().and_then(|home| {
+                let candidate = Path::new(home).join(directory);
+                candidate
+                    .is_dir()
+                    .then(|| candidate.to_string_lossy().into_owned())
+            })
+        });
+        if let Some(value) = value {
             command.env(name, value);
         }
     }
@@ -433,6 +447,19 @@ mod tests {
         let status = String::from_utf8_lossy(&status.stdout);
         assert!(!status.contains("src/lib.rs"));
         assert!(status.contains("target/artifact"));
+    }
+
+    #[tokio::test]
+    async fn verification_preserves_rustup_defaults() {
+        let (_temp, repo) = repository();
+        let results = verify_commands(
+            &repo,
+            &[CommandSpec::new("cargo", vec!["--version".into()])],
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
+        assert_eq!(results[0].exit_code, 0, "{}", results[0].stderr);
     }
 
     #[tokio::test]

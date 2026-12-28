@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/hive-core", "crates/hive-cli"]
+members = ["crates/hive-core", "crates/hive-cli", "crates/hive-desktop"]
 resolver = "2"
 
 [workspace.package]

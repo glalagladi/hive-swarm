@@ -94,6 +94,10 @@ impl Supervisor {
         self.inner.storage.clone()
     }
 
+    pub fn database_path(&self) -> PathBuf {
+        self.inner.database_path.clone()
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<SupervisorEvent> {
         self.inner.events.subscribe()
     }
@@ -604,6 +608,20 @@ async fn route_board_post(
             mention == "all" || mention == &worker.name || format!("@{}", worker.name) == *mention
         });
         if !mentioned {
+            continue;
+        }
+        if worker.status == WorkerStatus::Idle {
+            inner.storage.record_event(
+                run_id,
+                worker.id,
+                "board_mention",
+                json!({
+                    "type": "board_mention",
+                    "author": author,
+                    "content": content,
+                    "mentions": mentions.clone()
+                }),
+            )?;
             continue;
         }
         let handle = inner

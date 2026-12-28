@@ -18,9 +18,9 @@ from .tools import WorkerContext, set_event_sink, tools_for_role
 
 def _serialize(value: Any) -> Any:
     if isinstance(value, BaseModel):
-        return value.model_dump(mode="json")
+        return _serialize(value.model_dump(mode="python"))
     if hasattr(value, "model_dump"):
-        return value.model_dump(mode="json")
+        return _serialize(value.model_dump(mode="python"))
     if is_dataclass(value) and not isinstance(value, type):
         return _serialize(asdict(value))
     if isinstance(value, dict):
