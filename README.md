@@ -6,16 +6,40 @@ The application uses a Rust supervisor and Git integration, a Tauri/React deskto
 
 ## Status
 
-The supervisor, sidecar, CLI, Git integration, task-tracker fixture, and desktop interface are implemented. The desktop includes task composition, plan review, a live hexagonal worker comb, a shared board, transcripts, tool approvals, worker controls, run history, diff review, and verification evidence. Installers are not configured yet; run the app from source.
+The supervisor, sidecar, CLI, Git integration, task-tracker fixture, and desktop interface are implemented. The desktop includes task composition, plan review, a live hexagonal worker comb, a shared board, transcripts, tool approvals, worker controls, run history, diff review, and verification evidence. Debian and NixOS source installers are included.
 
 Verification completed with:
 
-- 27 Rust tests, 14 Python sidecar tests, and 6 frontend tests
+- 28 Rust tests, 14 Python sidecar tests, and 6 frontend tests
 - A real Tauri desktop run with a coordinator that stayed alive after planning and accepted message/interrupt commands
 - Three real ask-mode workers with approvals answered through the desktop
 - Integration, an independent verifier, and all 13 fixture tests passing
 - Saved diff and verification views, exact run deep-links, individual close with two surviving workers, and full swarm shutdown
 - A feature-enabled release build launched with its embedded frontend at `tauri://localhost`
+- A staged Debian installation completed a real coordinator plan outside the checkout; the Nix expression and launcher were validated without a full Nix GUI rebuild
+
+## Install
+
+### Debian 13
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/glalagladi/hive-swarm/main/scripts/install-debian.sh | bash
+```
+
+The installer uses `apt-get` for the Tauri libraries and downloads Rust, `uv`, and Node.js from their official sources when they are missing or too old. It builds from source, installs the app and sidecar in `~/.local/share/hive-swarm`, and links `hive-swarm` into `~/.local/bin`. Review [scripts/install-debian.sh](scripts/install-debian.sh) before running it if you want to inspect those steps.
+
+### NixOS
+
+```bash
+git clone https://github.com/glalagladi/hive-swarm.git
+cd hive-swarm
+nix-shell --run 'HIVE_NIX=1 ./scripts/install.sh'
+hive-swarm
+```
+
+[shell.nix](shell.nix) supplies Rust, Node.js 22, Python 3.12, `uv`, and the Tauri libraries. The installed Nix launcher re-enters that shell when you run `hive-swarm`, so the runtime libraries remain available.
+
+Set `MISTRAL_API_KEY` in your environment before planning a swarm. If `~/.local/bin` is not already on your `PATH`, add it before running `hive-swarm`. The installers also accept `HIVE_INSTALL_ROOT` and `HIVE_BIN_DIR` for a custom prefix.
 
 ## Architecture
 
@@ -29,7 +53,7 @@ File tools enforce resolved-path containment, write ownership, sensitive-file de
 
 ## Requirements
 
-- Rust with `rustfmt` and `clippy`
+- Rust 1.88 or newer with `rustfmt` and `clippy`
 - Python 3.12 or 3.13 and `uv`
 - Git
 - Node.js 22 or newer

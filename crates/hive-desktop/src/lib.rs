@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -29,14 +29,38 @@ struct PlanView {
     plan: Plan,
 }
 
+fn sidecar_near_executable(executable: &Path) -> Option<PathBuf> {
+    let bin = executable.parent()?;
+    let prefix = bin.parent()?;
+    let candidates = [
+        bin.join("sidecar"),
+        prefix.join("sidecar"),
+        prefix.join("share/hive-swarm/sidecar"),
+    ];
+    candidates
+        .iter()
+        .find(|candidate| candidate.is_dir())
+        .and_then(|candidate| candidate.canonicalize().ok())
+}
+
+fn sidecar_directory() -> std::io::Result<PathBuf> {
+    if let Some(directory) = std::env::var_os("HIVE_SIDECAR_DIR") {
+        return std::fs::canonicalize(directory);
+    }
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(directory) = sidecar_near_executable(&executable)
+    {
+        return Ok(directory);
+    }
+    std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sidecar"))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let database = app.path().app_data_dir()?.join("hive.db");
             let storage = Storage::open(&database)?;
-            let sidecar = SidecarConfig::uv(&std::fs::canonicalize(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sidecar"),
-            )?);
+            let sidecar = SidecarConfig::uv(&sidecar_directory()?);
             app.manage(AppState {
                 storage,
                 database,
@@ -302,4 +326,26 @@ fn get_supervisor(state: &AppState, run_id: Uuid) -> Result<Supervisor, String> 
 
 fn display(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sidecar_near_executable;
+
+    #[test]
+    fn finds_sidecar_in_installed_prefix() {
+        let root = std::env::temp_dir().join(format!("hive-desktop-{}", uuid::Uuid::new_v4()));
+        let bin = root.join("bin");
+        let sidecar = root.join("sidecar");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&sidecar).unwrap();
+        let executable = bin.join("hive-swarm");
+        std::fs::write(&executable, "").unwrap();
+
+        assert_eq!(
+            sidecar_near_executable(&executable),
+            Some(sidecar.canonicalize().unwrap())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
