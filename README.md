@@ -10,7 +10,7 @@ The supervisor, sidecar, CLI, Git integration, task-tracker fixture, and desktop
 
 Verification completed with:
 
-- 36 Rust tests, 17 Python sidecar tests, and 10 frontend tests
+- 38 Rust tests, 17 Python sidecar tests, and 10 frontend tests
 - Real Agents SDK sessions against deterministic loopback Ollama and llama.cpp-compatible servers
 - Real Tauri desktop swarms through both local providers using bash-form coordinator output normalized to direct commands, write-only session tokens, honest vault-failure behavior, and credential-free saved specs
 - Frontend typechecking, production builds, and zero npm audit vulnerabilities
