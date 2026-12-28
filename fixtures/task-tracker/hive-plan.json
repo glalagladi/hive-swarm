@@ -1,0 +1,38 @@
+{
+  "task": "Implement the local Rust task tracker according to SPEC.md without changing public interfaces or existing tests",
+  "workers": [
+    {
+      "name": "model",
+      "role": "Rust domain model implementation",
+      "objective": "Implement Task::new, Task::advance, and TaskStatus::as_str in crates/task-model according to SPEC.md",
+      "ownership": ["crates/task-model"],
+      "done_criteria": "cargo test -p task-model passes with all existing tests unchanged",
+      "allowed_commands": [
+        {"program": "cargo", "args": ["test", "-p", "task-model"]}
+      ]
+    },
+    {
+      "name": "store",
+      "role": "Rust JSON storage implementation",
+      "objective": "Implement TaskStore in crates/task-store according to SPEC.md using the existing task-model API",
+      "ownership": ["crates/task-store"],
+      "done_criteria": "cargo test -p task-store passes with all existing tests unchanged",
+      "allowed_commands": [
+        {"program": "cargo", "args": ["test", "-p", "task-store"]}
+      ]
+    },
+    {
+      "name": "cli",
+      "role": "Rust command-line implementation",
+      "objective": "Implement argument parsing and command execution in crates/task-cli according to SPEC.md using the existing model and store APIs",
+      "ownership": ["crates/task-cli"],
+      "done_criteria": "cargo test -p task-cli passes with all existing tests unchanged",
+      "allowed_commands": [
+        {"program": "cargo", "args": ["test", "-p", "task-cli"]}
+      ]
+    }
+  ],
+  "verification_commands": [
+    {"program": "cargo", "args": ["test", "--workspace"]}
+  ]
+}
